@@ -8,10 +8,11 @@
 export const COPY = {
   version: 'ac1-hs-copy.v1',
   welcome: '欢迎参加鸽白词句库的阅读研究',
+  // The duration line said 「8–12 分钟」 until 2026-11-27; sessions created after the deploy that day saw 「大约 5 分钟」.
   research_description: [
     '本研究希望了解读者认为哪些标签适合一段文字。',
     '您将阅读 10 段文字，每段下面有若干标签，分为主题、修辞、描写手法三类。请勾选您认为合适的标签，可以多选；如果都不合适，也可以选择「都不合适」。',
-    '整个过程预计需要 8–12 分钟。'
+    '整个过程大约需要 5 分钟。'
   ],
   consent_bullets: [
     '本问卷面向年满 18 周岁的读者，参与完全自愿，可随时退出。',
