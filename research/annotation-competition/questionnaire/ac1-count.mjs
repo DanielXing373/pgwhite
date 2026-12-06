@@ -1,0 +1,21 @@
+const r = await fetch('https://www.pgwhitelib.com/api/ac1test/export?format=json', { headers: { 'x-ac1-hs-export-token': process.env.AC1_TOKEN } })
+if (!r.ok) { console.log('HTTP', r.status); process.exit(1) }
+const j = await r.json()
+const rows = Array.isArray(j) ? j : (j.rows ?? j.data)
+const S = new Map()
+for (const x of rows) if (!S.has(x.session_public_id)) S.set(x.session_public_id, x)
+const all = [...S.values()]
+const study = all.filter(s => s.study_mode === 'study')
+const own = study.filter(s => s.session_public_id.startsWith('bb0fbe07'))
+const valid = study.filter(s => !s.session_public_id.startsWith('bb0fbe07'))
+const cnt = f => valid.reduce((m, s) => (m[f(s)] = (m[f(s)] ?? 0) + 1, m), {})
+console.log('completed', all.length, '| study', study.length, '| test', all.length - study.length, '| own', own.length, '| valid', valid.length)
+console.log('groups', JSON.stringify(cnt(s => s.experimental_group)))
+console.log('flags', JSON.stringify(cnt(s => s.quality_flags || 'none')))
+console.log('day', JSON.stringify(cnt(s => new Date(Date.parse(s.submitted_at) + 8*3600e3).toISOString().slice(0,10))))
+const q = {}
+for (const x of rows) if (x.study_mode === 'study' && !x.session_public_id.startsWith('bb0fbe07')) (q[x.quote_id] ??= new Set()).add(x.session_public_id)
+const n = Object.values(q).map(s => s.size)
+console.log('quotes', n.length, 'min', Math.min(...n), 'max', Math.max(...n))
+const mins = valid.map(s => (Date.parse(s.submitted_at) - Date.parse(s.created_at)) / 60000).sort((a,b)=>a-b)
+console.log('minutes median', mins[Math.floor(mins.length/2)].toFixed(1), 'min', mins[0].toFixed(1), 'max', mins.at(-1).toFixed(1))
