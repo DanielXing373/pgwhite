@@ -89,5 +89,6 @@ Do not begin 1.4 from this milestone alone without an explicit product request.
 | [database.md](database.md) | Database / migrations / ops |
 | [bug-reports/](bug-reports/) | Historical UI bug notes (not product model) |
 | [research/1.3-dedup-benchmark.md](research/1.3-dedup-benchmark.md) | 1.3 quote-dedup benchmark / dry-run harness (R&D) |
+| [research/ac1-research-status.md](research/ac1-research-status.md) | Automatic tagging research (finished 2026-12): decisions and where the archived code is |
 | [`analysis/`](../analysis/) | Forensic provenance artifacts (not runtime) |
 | [`research/dedup-benchmark/`](../research/dedup-benchmark/) | Benchmark fixtures, scorers, CLI (no DB writes) |
