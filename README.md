@@ -31,15 +31,17 @@ The files here are copies of the core code. They are not runnable on their own, 
 
 | Part | Branch | Path |
 |---|---|---|
-| Phase 1 (embedding ranking, hybrid) | `research/annotation-competition` (commit `a97db9f`) | `research/retrieval/` |
-| Phase 2 (full dictionary) | `research/annotation-competition` (commit `a97db9f`) | `research/annotation-competition/` |
+| Phase 1 (embedding ranking, hybrid) | `research/annotation-competition` (commit `ae77e74`) | `research/retrieval/` |
+| Phase 2 (full dictionary) | `research/annotation-competition` (commit `ae77e74`) | `research/annotation-competition/` |
 | Website, WeChat Reading import, questionnaire page and API | `main` (commit `e84526c`) | `pages/ac1test.vue`, `server/api/ac1test/`, `server/utils/ac1hs/` |
-| Questionnaire analysis script | this branch only | `user-testing/` |
+| Questionnaire design, set builder and analysis | `research/annotation-competition` (commit `ae77e74`) | `research/annotation-competition/questionnaire/`, `scripts/build-questionnaire-set.mjs` |
 
-To run Phase 1 or Phase 2, check out `research/annotation-competition` and follow `research/retrieval/docs/setup.md` and `research/annotation-competition/README.md`. Phase 2 code imports cost and safety helpers from `research/retrieval/formal-study/runner/src/`, which is on the same branch.
+To run Phase 1, Phase 2 or the questionnaire analysis, check out `research/annotation-competition` and follow `research/retrieval/docs/setup.md` and `research/annotation-competition/README.md`. Phase 2 code imports cost and safety helpers from `research/retrieval/formal-study/runner/src/`, which is on the same branch.
 
 ## What is not included, and why
 
 - Raw outputs of the language model runs and the blind-review packs. They contain many book excerpts from my private reading data. Phase 2 and questionnaire results are summarized in the two `.zh.md` files here. Phase 1 embedding results are in `research/retrieval/runs/` on `research/annotation-competition`.
 - The quote sets (dev58, holdout60, scale-1000), for the same reason.
 - The questionnaire answer key, which maps each tag to the model that proposed it, and the raw reader answers. The analysis script reads them from local files and from the live site with a private export token, so it cannot be run outside my setup.
+
+`research/annotation-competition/DATA.md` lists the raw data that is kept only on my machine and which script produces and reads each file.
