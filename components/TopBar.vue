@@ -10,7 +10,7 @@
         </div>
         <!-- 右侧：Import (R&D) + 语言切换 -->
           <div class="topbar-right">
-            <NuxtLink to="/import" class="topbar-import-link">Import</NuxtLink>
+            <NuxtLink to="/import" class="topbar-import-link">{{ $t('import.link') }}<span class="topbar-beta">{{ $t('import.beta') }}</span></NuxtLink>
             <button
               class="topbar-lang-btn"
               @click="toggleLocale"
@@ -117,6 +117,16 @@ const toggleLocale = () => {
 
 .topbar-import-link:hover {
   background-color: #fafafa;
+}
+
+.topbar-beta {
+  margin-left: 0.3rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #9a3412;
+  background: #ffedd5;
 }
 
 .topbar-lang-btn {

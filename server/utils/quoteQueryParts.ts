@@ -37,7 +37,15 @@ ${whereExtra}
  * characters / scene times / themes / devices use LEFT JOIN (+ COALESCE empty array).
  * Quotes with no quote_characters / quote_tags rows still appear in results.
  */
-export function buildQuotesListSelect(kindCol: string, whereExtra: string, sortOrder: 'ASC' | 'DESC'): string {
+/**
+ * List sort: by id, or a seeded shuffle. RANDOM adds one `?` placeholder (the seed)
+ * right before LIMIT/OFFSET: rows are ordered by CRC32(id + seed), so one seed gives one
+ * fixed order and pages never repeat or skip; a new seed reshuffles.
+ */
+export type QuoteListSort = 'ASC' | 'DESC' | 'RANDOM'
+
+export function buildQuotesListSelect(kindCol: string, whereExtra: string, sortOrder: QuoteListSort): string {
+  const orderBy = sortOrder === 'RANDOM' ? "CRC32(CONCAT(q.id, ':', ?)), q.id" : `q.id ${sortOrder}`
   return `
 SELECT
   q.id,
@@ -72,7 +80,7 @@ ${tagAggSubquery(kindCol, 'th', 'themes_json')}
 ${tagAggSubquery(kindCol, 'dv', 'devices_json')}
 WHERE 1=1
 ${whereExtra}
-ORDER BY q.id ${sortOrder}
+ORDER BY ${orderBy}
 LIMIT ? OFFSET ?
 `
 }

@@ -59,17 +59,19 @@ File: pages/index.vue
     </div>
     <div v-else>
       <div class="results-count" style="color:#6b7280">
-        <span class="results-count-line"></span><span class="results-count-text">{{ $t('results.count', { count: quotesTotal }) }}</span><span class="results-count-line"></span>
+        <span class="results-count-line"></span><span class="results-count-text">{{ hasAnyFilter ? $t('results.count', { count: quotesTotal, sort: $t(`sort.mode.${quoteSort}`) }) : $t('results.browseAll', { count: quotesTotal, sort: $t(`sort.mode.${quoteSort}`) }) }}</span><span class="results-count-line"></span>
       </div>
       <!-- 分页 + 排序（顶部） -->
       <div v-if="totalPages > 0" class="results-toolbar">
+        <!-- 首页浏览的第一页不显示顶部页码，从第二页起显示；底部页码一直在 -->
         <Pagination
+          v-if="hasAnyFilter || currentPage > 1"
           :currentPage="currentPage"
           :totalPages="totalPages"
           @page-change="handlePageChange"
           class="results-toolbar__pagination pagination-top"
         />
-        <QuoteSortControl v-model="quoteSort" />
+        <QuoteSortControl v-model="quoteSort" @reshuffle="reshuffle" />
       </div>
       <div 
         class="result-stack"
@@ -164,7 +166,8 @@ File: pages/index.vue
 <script setup lang="ts">
 import { onMounted, watch, computed, ref, nextTick } from 'vue'
 import Pagination from '~/components/Pagination.vue'
-import QuoteSortControl, { type QuoteSortOrder } from '~/components/QuoteSortControl.vue'
+import QuoteSortControl from '~/components/QuoteSortControl.vue'
+import { newSortSeed } from '~/composables/useQueryState'
 import SelectedBar from '~/components/SelectedBar.vue'
 import type { Sentence } from '~/composables/useDataset'
 import { useQueryState } from '~/composables/useQueryState'
@@ -177,7 +180,7 @@ import { removeIdPrefix, prependEmoji } from '~/composables/useUIHelpers'
 import { useFlyingChips } from '~/composables/useFlyingChips'
 
 // —— 查询状态（URL 同步） —— //
-const { q, authors, books, characters, times, themes, devices, timesAll, themesAll, devicesAll, resetAll } = useQueryState()
+const { q, authors, books, characters, times, themes, devices, timesAll, themesAll, devicesAll, sort: quoteSort, seed: sortSeed, resetAll } = useQueryState()
 
 /**
  * 获取当前搜索条件状态
@@ -240,6 +243,12 @@ const filters = computed(() => ({
   devicesAll: devicesAll.value
 }))
 
+/** 没选任何标签、也没输入搜索词时，结果区是首页浏览，不叫“搜索结果” */
+const hasAnyFilter = computed(() =>
+  q.value.trim() !== '' ||
+  [authors, books, characters, times, themes, devices].some(r => r.value.length > 0)
+)
+
 // —— /api/quotes 服务端分页结果 —— //
 const quoteItems = ref<Sentence[]>([])
 const quotesTotal = ref(0)
@@ -250,8 +259,11 @@ const isRefreshing = ref(false)
 
 const ITEMS_PER_PAGE = 10
 const currentPage = ref(1)
-/** 按 quote id 排序：desc=最新，asc=最早（与导入顺序一致） */
-const quoteSort = ref<QuoteSortOrder>('asc')
+// 排序（quoteSort）和随机种子（sortSeed）来自 useQueryState，写在网址里；默认随机。
+/** 再按一次“随机”：换一个种子，重新洗牌（会回到第 1 页） */
+function reshuffle() {
+  sortSeed.value = newSortSeed()
+}
 
 const { locale, t } = useI18n()
 
@@ -302,7 +314,8 @@ async function fetchQuotes() {
         timesAll: String(timesAll.value),
         themesAll: String(themesAll.value),
         devicesAll: String(devicesAll.value),
-        sort: quoteSort.value
+        sort: quoteSort.value,
+        seed: quoteSort.value === 'random' ? sortSeed.value : undefined
       }
     })
     quoteItems.value = res.items
@@ -321,6 +334,7 @@ async function fetchQuotes() {
 const quoteWatchSources = [
   currentPage,
   quoteSort,
+  sortSeed,
   q,
   authors,
   books,

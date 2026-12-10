@@ -11,7 +11,7 @@ File: components/filters/FilterGroup.vue
       <!-- 候选项（内部滚动，不影响整体高度） -->
       <div class="filter-chips-container">
         <button
-          v-for="opt in sortedOptions"
+          v-for="opt in visibleOptions"
           :key="opt.id"
           :class="getChipClasses(opt)"
           :style="getChipStyles(opt)"
@@ -20,13 +20,26 @@ File: components/filters/FilterGroup.vue
           <ChipEmoji v-if="opt.emoji" :emoji="opt.emoji" />
           <span>{{ opt.label }}</span>
         </button>
-        <div v-if="sortedOptions.length === 0" class="text-xs text-muted">
+        <div v-if="options.length === 0 && emptyText" class="filter-group-empty-notice">
+          {{ emptyText }}
+        </div>
+        <div v-else-if="visibleOptions.length === 0" class="text-xs text-muted">
           {{ $t('filters.noMatch') }}
         </div>
       </div>
 
       <!-- 操作栏："清空本组"按钮和"满足所有筛选"复选框 -->
       <div class="filter-group-actions">
+        <!-- 组内搜索：只过滤下面显示的标签，不影响已选 -->
+        <div class="filter-group-search">
+          <input
+            v-model="searchTerm"
+            type="search"
+            class="filter-group-search-input"
+            :placeholder="$t('filters.searchInGroup')"
+            :aria-label="$t('filters.searchInGroup')"
+          />
+        </div>
         <button
           class="text-xs px-2 py-1 rounded border filter-clear-group-btn"
           :class="{ 'filter-clear-group-btn--disabled': !hasSelectedItems }"
@@ -64,6 +77,7 @@ const props = defineProps<{
   dimension?: 'authors' | 'books' | 'characters' | 'times' | 'themes' | 'devices' // 标签组类型，用于应用对应的主题色
   dynamicCounts?: Record<string, number> // 当前过滤结果中每个标签的出现次数（用于 Spotlight 效果）
   hasActiveFilters?: boolean // 是否有其他维度的筛选激活（用于判断是否启用 Spotlight）
+  emptyText?: string // 这一组一个标签都没有时显示的说明（如“正在翻新中”）
 }>()
 
 const emit = defineEmits<{
@@ -185,6 +199,16 @@ const sortedOptions = computed<OptionWithCount[]>(() => {
     // 次排序：字母顺序
     return a.label.localeCompare(b.label)
   })
+})
+
+// —— 组内搜索（按名字包含，忽略大小写和空格） —— //
+const searchTerm = ref('')
+const visibleOptions = computed<OptionWithCount[]>(() => {
+  const term = searchTerm.value.trim().toLowerCase().replace(/\s+/g, '')
+  if (!term) return sortedOptions.value
+  return sortedOptions.value.filter(opt =>
+    opt.label.toLowerCase().replace(/\s+/g, '').includes(term)
+  )
 })
 
 // —— 判断是否是书名 chip（通过 ID 前缀判断） —— //
@@ -321,6 +345,28 @@ function handleMatchAllChange(event: Event) {
   flex-shrink: 0;
   position: sticky;
   top: 0;
+}
+
+/* 整组暂时没有标签时的说明 */
+.filter-group-empty-notice {
+  font-size: 0.875rem;
+  color: var(--color-muted);
+  padding: 2px 0;
+}
+
+/* 组内搜索框 */
+.filter-group-search-input {
+  width: 128px;
+  padding: 3px 8px;
+  font-size: 0.75rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  background: #fff;
+  color: var(--color-fg);
+  outline: none;
+}
+.filter-group-search-input:focus {
+  border-color: #9ca3af;
 }
 
 /* "满足所有筛选"复选框样式 */

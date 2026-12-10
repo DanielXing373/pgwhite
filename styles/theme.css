@@ -24,7 +24,7 @@
     --color-chip-active: #dbeafe; /* 选中 chip 背景 */
   
     /* —— 布局尺寸（避免跳动） —— */
-    --filters-h: 126px;           /* 筛选 tab 内容区高度（chip 多时可滚动） */
+    --filters-h: 176px;           /* 筛选 tab 内容区默认高度：正好四行标签（多了可滚动，也可拖动下边缘拉高） */
     --container-w: 1200px;        /* 主容器宽度上限 */
   }
   
@@ -362,6 +362,27 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
+  }
+
+  /* 筛选框下边缘的拖动条：上下拖动改变高度，双击恢复 */
+  .filter-resize-handle {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 12px;
+    margin-top: 2px;
+    cursor: ns-resize;
+    touch-action: none;
+  }
+  .filter-resize-grip {
+    width: 44px;
+    height: 4px;
+    border-radius: 2px;
+    background-color: #d1d5db;
+    transition: background-color 0.15s ease;
+  }
+  .filter-resize-handle:hover .filter-resize-grip {
+    background-color: #9ca3af;
   }
 
   /* 单个标签页面板：滚动在内部 chips 容器 */
@@ -855,8 +876,7 @@
    Selected Bar styles
    说明：
    - .selected-bar-card          : 选中栏卡片（白底框）
-   - .selected-bar-container      : 选中栏容器（内边距）
-   - .selected-bar-header          : 选中栏标题行（标签文字 + 清空按钮）
+   - .selected-bar-row             : 唯一一行（标题 + chips 或空提示 + 按钮）
    - .selected-chips-container     : 选中标签 chips 容器
    - .selected-chip                : 选中标签 chip（全白背景）
    - .selected-chip--book          : 英文书名斜体样式
@@ -872,37 +892,30 @@
     background-color: #ffffff;
     border: 1px solid #e5e7eb;
     border-radius: 8px;
-    padding: 16px;
-    margin-bottom: 20px; /* 与下方内容保持合适间距 */
-    margin-top: 20px; /* 与上方内容保持合适间距 */
+    padding: 10px 14px;
+    margin-bottom: 16px; /* 与下方内容保持合适间距 */
+    margin-top: 16px; /* 与上方内容保持合适间距 */
   }
 
-
-  .selected-bar-header {
+  /* 一行：标题 + 已选标签（或空提示）+ 右侧按钮；标签多时中间部分换行 */
+  .selected-bar-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    margin-bottom: 8px;
+    gap: 10px;
   }
 
-  .selected-bar-title-section {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex: 1;
-    min-width: 0;
-  }
-
-  .selected-hint {
-    font-size: 0.75rem; /* text-xs */
-    color: var(--color-muted);
-    font-style: italic;
+  .selected-bar-title {
+    flex-shrink: 0;
+    font-size: 0.875rem;
+    white-space: nowrap;
   }
 
   .selected-bar-actions {
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-shrink: 0;
+    margin-left: auto;
   }
 
   .selected-action-btn {
@@ -959,7 +972,9 @@
   .selected-chips-container {
     display: flex;
     flex-wrap: wrap;
-    gap: 12px; /* 与结果标签 chips 保持一致的间距 */
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
   }
 
   .selected-chip {

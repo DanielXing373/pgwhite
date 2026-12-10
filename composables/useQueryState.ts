@@ -16,6 +16,19 @@ function parseArr(val: unknown): string[] {
 }
 function joinArr(arr: string[]) { return arr.length ? arr.join(',') : undefined }
 
+/** 句子排序：random（默认，按种子洗牌）/ desc 最新 / asc 最早 */
+export type QuoteSortOrder = 'random' | 'desc' | 'asc'
+function parseSort(val: unknown): QuoteSortOrder {
+  return val === 'asc' || val === 'desc' ? val : 'random'
+}
+/** 随机排序的种子：6 位小写字母数字，写进网址后分享或后退都能看到同一批 */
+export function newSortSeed(): string {
+  return Math.random().toString(36).slice(2, 8).padEnd(6, '0')
+}
+function parseSeed(val: unknown): string | null {
+  return typeof val === 'string' && /^[a-z0-9]{1,16}$/i.test(val) ? val : null
+}
+
 export function useQueryState() {
   const route = useRoute()
   const router = useRouter()
@@ -33,6 +46,10 @@ export function useQueryState() {
   const timesAll = ref<boolean>(route.query.timesAll === 'true')
   const themesAll = ref<boolean>(route.query.themesAll === 'true')
   const devicesAll = ref<boolean>(route.query.devicesAll === 'true')
+
+  // 排序（默认随机）和随机种子；“清空全部”不影响它们
+  const sort = ref<QuoteSortOrder>(parseSort(route.query.sort))
+  const seed = ref<string>(parseSeed(route.query.seed) ?? newSortSeed())
 
   // —— 写回 URL（防抖，避免跳动） —— //
   function debounce<T extends (...args: any[]) => void>(fn: T, delay = 200): T {
@@ -55,12 +72,14 @@ export function useQueryState() {
         devices: joinArr(devices.value),
         timesAll: timesAll.value ? 'true' : undefined,
         themesAll: themesAll.value ? 'true' : undefined,
-        devicesAll: devicesAll.value ? 'true' : undefined
+        devicesAll: devicesAll.value ? 'true' : undefined,
+        sort: sort.value === 'random' ? undefined : sort.value,
+        seed: sort.value === 'random' ? seed.value : undefined
       }
     })
   }, 200)
 
-  watch([q, authors, books, characters, times, themes, devices, timesAll, themesAll, devicesAll], updateUrl, { deep: true })
+  watch([q, authors, books, characters, times, themes, devices, timesAll, themesAll, devicesAll, sort, seed], updateUrl, { deep: true })
 
   /**
    * 只清除文本搜索，不影响标签筛选
@@ -85,5 +104,5 @@ export function useQueryState() {
     devicesAll.value = false
   }
 
-  return { q, authors, books, characters, times, themes, devices, timesAll, themesAll, devicesAll, clearSearch, resetAll }
+  return { q, authors, books, characters, times, themes, devices, timesAll, themesAll, devicesAll, sort, seed, clearSearch, resetAll }
 }

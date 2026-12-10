@@ -4,7 +4,7 @@
 // =====================================================
 
 export const WEREAD_GATEWAY = 'https://i.weread.qq.com/api/agent/gateway'
-export const WEREAD_SKILL_VERSION = '1.0.4'
+export const WEREAD_SKILL_VERSION = '1.0.6'
 
 export type WereadGatewayError = {
   errcode: number
@@ -43,10 +43,12 @@ export async function wereadGatewayPost<T = Record<string, unknown>>(
   }
 
   if (data.upgrade_info) {
-    throw createError({
-      statusCode: 426,
-      statusMessage: 'WeRead skill upgrade required'
-    })
+    // Advisory only: WeRead still answers the request in full and asks callers not to
+    // retry. Log it so WEREAD_SKILL_VERSION can be bumped, then use the response.
+    const info = data.upgrade_info as { latest_version?: unknown }
+    console.warn(
+      `[weread] newer skill version available: ${String(info?.latest_version ?? '?')} (sending ${WEREAD_SKILL_VERSION})`
+    )
   }
 
   const errcode = data.errcode

@@ -40,3 +40,14 @@ describe('quote query parts — language + partial-quote tolerance', () => {
     assert.equal(/INNER JOIN quote_tags/i.test(sql), false)
   })
 })
+
+describe('quote list sort', () => {
+  it('id order has no extra placeholder', () => {
+    const sql = buildQuotesListSelect('source_code', '', 'DESC')
+    assert.ok(sql.includes('ORDER BY q.id DESC'))
+  })
+  it('RANDOM orders by a seeded hash, with the seed placeholder right before LIMIT', () => {
+    const sql = buildQuotesListSelect('source_code', '', 'RANDOM')
+    assert.ok(/ORDER BY CRC32\(CONCAT\(q\.id, ':', \?\)\), q\.id\s+LIMIT \? OFFSET \?/.test(sql))
+  })
+})

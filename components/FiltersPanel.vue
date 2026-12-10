@@ -46,7 +46,8 @@ File: components/FiltersPanel.vue
         class="filter-tab-content" 
         :style="{
           border: `3px solid ${contentPanelBorderColor}`,
-          borderRadius: '0 0 8px 8px'
+          borderRadius: '0 0 8px 8px',
+          ...(panelHeight ? { height: `${panelHeight}px` } : {})
         }"
       >
         <!-- 作者 -->
@@ -80,6 +81,7 @@ File: components/FiltersPanel.vue
             title=""
             :options="facets.characters"
             :dynamicCounts="HIGHLIGHT_ENABLED_DIMS.includes('characters') ? props.facetCounts.characters : undefined"
+            :emptyText="$t('filters.renovatingCharacters')"
             :hasActiveFilters="hasActiveFilters('characters')"
             dimension="characters"
           />
@@ -92,6 +94,7 @@ File: components/FiltersPanel.vue
             title=""
             :options="facets.times"
             :dynamicCounts="HIGHLIGHT_ENABLED_DIMS.includes('times') ? props.facetCounts.times : undefined"
+            :emptyText="$t('filters.renovatingTimes')"
             dimension="times"
             :showMatchAll="true"
             :matchAll="props.timesAll"
@@ -135,6 +138,17 @@ File: components/FiltersPanel.vue
           />
         </div>
         </div>
+      <!-- 拖动条：上下拖动改变筛选框高度，双击恢复默认 -->
+      <div
+        class="filter-resize-handle"
+        role="separator"
+        aria-orientation="horizontal"
+        :title="$t('filters.resizeHint')"
+        @pointerdown="startResize"
+        @dblclick="resetResize"
+      >
+        <span class="filter-resize-grip"></span>
+      </div>
       </div>
     </section>
   </template>
@@ -245,6 +259,46 @@ File: components/FiltersPanel.vue
     set: (val: string[]) => emit('update:devices', val)
   })
   
+// —— 筛选框高度：拖动条调整，记在 localStorage —— //
+const PANEL_HEIGHT_KEY = 'pgwhite.filtersHeight'
+const PANEL_MIN = 126
+const panelHeight = ref<number | null>(null)
+
+function panelMax(): number {
+  return Math.max(PANEL_MIN, Math.round(window.innerHeight * 0.75))
+}
+
+onMounted(() => {
+  const saved = Number(localStorage.getItem(PANEL_HEIGHT_KEY))
+  if (saved >= PANEL_MIN) panelHeight.value = Math.min(saved, panelMax())
+})
+
+function startResize(e: PointerEvent) {
+  const content = (e.currentTarget as HTMLElement).previousElementSibling as HTMLElement | null
+  if (!content) return
+  e.preventDefault()
+  const startY = e.clientY
+  const startH = content.getBoundingClientRect().height
+  const onMove = (ev: PointerEvent) => {
+    const h = Math.round(startH + ev.clientY - startY)
+    panelHeight.value = Math.min(panelMax(), Math.max(PANEL_MIN, h))
+  }
+  const onUp = () => {
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    document.body.style.userSelect = ''
+    if (panelHeight.value) localStorage.setItem(PANEL_HEIGHT_KEY, String(panelHeight.value))
+  }
+  document.body.style.userSelect = 'none'
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
+}
+
+function resetResize() {
+  panelHeight.value = null
+  localStorage.removeItem(PANEL_HEIGHT_KEY)
+}
+
 const localQ = computed({
   get: () => props.q || '',
   set: (val: string) => emit('update:q', val)

@@ -10,7 +10,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(__dirname, '..')
 const OUT = resolve(ROOT, 'pgwhite_weread_import.sql')
 const GATEWAY = 'https://i.weread.qq.com/api/agent/gateway'
-const SKILL_VERSION = '1.0.3'
+const SKILL_VERSION = '1.0.6'
 
 /** 用户选择 #1,3,4,5,7,8,12,13,15,16,23,30,32,39,40 */
 const BATCH = [

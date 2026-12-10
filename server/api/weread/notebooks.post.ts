@@ -1,9 +1,13 @@
 // POST /api/weread/notebooks — discover notebooks with ephemeral API key
 import { wereadGatewayPost } from '../../utils/weread/client'
 import { parseNotebooksResponse } from '../../utils/weread/notebooks'
+import { getDbPool } from '../../utils/db'
+import { assertImportInvite } from '../../utils/importInvite'
+import { loadImportedWereadBookIds } from '../../utils/weread/persistImport'
 
 export default defineEventHandler(async event => {
   const body = await readBody(event).catch(() => ({}))
+  await assertImportInvite(body)
   const apiKey = String(body?.apiKey || '').trim()
 
   // Fetch first page large enough for MVP picker; follow hasMore if needed
@@ -41,9 +45,17 @@ export default defineEventHandler(async event => {
     return true
   })
 
+  // Which books already have quotes in the library, so the page can skip them.
+  let imported = new Map<string, number>()
+  try {
+    imported = await loadImportedWereadBookIds(getDbPool())
+  } catch (err: unknown) {
+    console.error('[api/weread/notebooks] imported lookup', err instanceof Error ? err.message : 'failed')
+  }
+
   return {
     totalBookCount,
     totalNoteCount,
-    books: unique
+    books: unique.map(b => ({ ...b, importedQuotes: imported.get(b.bookId) ?? 0 }))
   }
 })

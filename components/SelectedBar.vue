@@ -1,15 +1,29 @@
 <template>
   <section class="selected-bar-section">
     <div class="selected-bar-card">
-      <div class="selected-bar-container">
-      <div class="selected-bar-header">
-        <div class="selected-bar-title-section">
-        <div class="text-sm">
-          {{ selectedLabel }}：
-          </div>
-          <span v-if="selectedItems.length > 0" class="selected-hint">
-            {{ $t('selected.clickHint') }}
-          </span>
+      <!-- 一行：标题 + 已选标签（或空提示） + 右侧按钮；标签多时在中间换行 -->
+      <div class="selected-bar-row">
+        <div class="selected-bar-title">{{ selectedLabel }}：</div>
+        <div v-if="selectedItems.length > 0" class="selected-chips-container">
+          <button
+            v-for="item in selectedItems"
+            :key="`${item.dimension}-${item.id}`"
+            :id="`active-tag-${item.dimension}-${item.id}`"
+            :class="[
+              'selected-chip',
+              `selected-chip--${item.dimension}`,
+              item.dimension === 'books' && isEnglish ? 'selected-chip--book' : ''
+            ]"
+            :title="$t('selected.clickHint')"
+            @click="handleRemoveTag(item.dimension, item.id)"
+            :aria-label="$t('selected.removeTag', { label: item.displayLabel })"
+          >
+            <ChipEmoji v-if="item.emoji" :emoji="item.emoji" />
+            <span>{{ item.label }}</span>
+          </button>
+        </div>
+        <div v-else class="selected-empty">
+          {{ $t('selected.emptyHint') }}
         </div>
         <div class="selected-bar-actions">
           <button
@@ -32,41 +46,19 @@
           >
             ↷
           </button>
-          <button 
+          <button
             class="selected-clear-all-btn"
             :class="{ 'selected-clear-all-btn--disabled': selectedItems.length === 0 }"
             :disabled="selectedItems.length === 0"
             @click="$emit('clearAll')"
           >
-          {{ clearAllText }}
+            {{ clearAllText }}
           </button>
         </div>
       </div>
-      <!-- 选中的标签 chips -->
-      <div v-if="selectedItems.length > 0" class="selected-chips-container">
-        <button
-          v-for="item in selectedItems"
-          :key="`${item.dimension}-${item.id}`"
-          :id="`active-tag-${item.dimension}-${item.id}`"
-          :class="[
-            'selected-chip',
-            `selected-chip--${item.dimension}`,
-            item.dimension === 'books' && isEnglish ? 'selected-chip--book' : ''
-          ]"
-          @click="handleRemoveTag(item.dimension, item.id)"
-          :aria-label="$t('selected.removeTag', { label: item.displayLabel })"
-        >
-          <ChipEmoji v-if="item.emoji" :emoji="item.emoji" />
-          <span>{{ item.label }}</span>
-        </button>
-      </div>
-      <div v-else class="selected-empty">
-        {{ $t('selected.emptyHint') }}
-      </div>
     </div>
-      </div>
-    </section>
-  </template>
+  </section>
+</template>
   
   <script setup lang="ts">
 import { DIM_KEYS } from '~/composables/dimensions'
