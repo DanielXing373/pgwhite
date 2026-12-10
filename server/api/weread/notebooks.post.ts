@@ -2,10 +2,12 @@
 import { wereadGatewayPost } from '../../utils/weread/client'
 import { parseNotebooksResponse } from '../../utils/weread/notebooks'
 import { getDbPool } from '../../utils/db'
+import { assertImportInvite } from '../../utils/importInvite'
 import { loadImportedWereadBookIds } from '../../utils/weread/persistImport'
 
 export default defineEventHandler(async event => {
   const body = await readBody(event).catch(() => ({}))
+  await assertImportInvite(body)
   const apiKey = String(body?.apiKey || '').trim()
 
   // Fetch first page large enough for MVP picker; follow hasMore if needed

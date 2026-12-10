@@ -1,13 +1,15 @@
 // POST /api/weread/import/book — import one book into an open Import.
-// Body: { importId, apiKey, bookId }. The API key is used for this request only and
+// Body: { inviteCode, importId, apiKey, bookId }. The API key is used for this request only and
 // never written anywhere (not to the DB, not to logs).
 import { getDbPool } from '../../../utils/db'
+import { assertImportInvite } from '../../../utils/importInvite'
 import { wereadGatewayPost } from '../../../utils/weread/client'
 import { parseBookmarkListResponse } from '../../../utils/weread/parseItems'
 import { fetchAllReviewsForBook, importWereadBook } from '../../../utils/weread/persistImport'
 
 export default defineEventHandler(async event => {
   const body = await readBody(event).catch(() => ({}))
+  await assertImportInvite(body)
   const apiKey = String(body?.apiKey || '').trim()
   const bookId = String(body?.bookId || '').trim()
   const importId = Number(body?.importId)

@@ -1,9 +1,11 @@
 // POST /api/weread/import/start — open an Import for a multi-book run.
-// The page then calls /api/weread/import/book once per book and /finish at the end.
+// Body: { inviteCode }. The page then calls /api/weread/import/book once per book and /finish at the end.
 import { getDbPool } from '../../../utils/db'
+import { assertImportInvite } from '../../../utils/importInvite'
 import { startWereadImport } from '../../../utils/weread/persistImport'
 
-export default defineEventHandler(async () => {
+export default defineEventHandler(async event => {
+  await assertImportInvite(await readBody(event).catch(() => ({})))
   try {
     const { importId } = await startWereadImport(getDbPool())
     return { importId }

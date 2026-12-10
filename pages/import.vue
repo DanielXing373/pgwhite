@@ -11,6 +11,17 @@
     </header>
 
     <section class="import-card">
+      <label class="import-label" for="invite-code">{{ t('import.inviteLabel') }}</label>
+      <input
+        id="invite-code"
+        v-model="inviteCode"
+        class="import-input"
+        type="password"
+        autocomplete="off"
+        :placeholder="t('import.invitePlaceholder')"
+        :disabled="running || loading"
+      />
+      <p class="import-hint">{{ t('import.inviteHint') }}</p>
       <label class="import-label" for="weread-key">{{ t('import.keyLabel') }}</label>
       <input
         id="weread-key"
@@ -22,7 +33,7 @@
         :disabled="running || loading"
       />
       <div class="import-actions">
-        <button class="import-btn" type="button" :disabled="running || loading || !apiKey.trim()" @click="loadNotebooks">
+        <button class="import-btn" type="button" :disabled="running || loading || !apiKey.trim() || !inviteCode.trim()" @click="loadNotebooks">
           {{ loading ? t('import.loading') : t('import.loadBooks') }}
         </button>
       </div>
@@ -164,6 +175,8 @@ type ImportSummary = { importId: number; status: string }
 
 const { t } = useI18n()
 const apiKey = ref('')
+/** Kept in page memory only; sent with every import request and checked by the server. */
+const inviteCode = ref('')
 const books = ref<NotebookBook[]>([])
 const selectedIds = ref<string[]>([])
 const loading = ref(false)
@@ -188,7 +201,8 @@ const totalNewQuotes = computed(() => bookResults.value.reduce((s, r) => s + r.n
 const totalPublished = computed(() => bookResults.value.reduce((s, r) => s + r.publishedQuotes, 0))
 
 function errorText(e: unknown, fallback: string): string {
-  const err = e as { data?: { statusMessage?: string }; statusMessage?: string; message?: string }
+  const err = e as { data?: { statusMessage?: string }; statusMessage?: string; message?: string; statusCode?: number }
+  if (err?.statusCode === 403) return t('import.inviteRejected')
   return err?.data?.statusMessage || err?.statusMessage || err?.message || fallback
 }
 
@@ -216,7 +230,7 @@ async function loadNotebooks() {
   try {
     const data = await $fetch<{ books: NotebookBook[] }>('/api/weread/notebooks', {
       method: 'POST',
-      body: { apiKey: apiKey.value.trim() }
+      body: { inviteCode: inviteCode.value.trim(), apiKey: apiKey.value.trim() }
     })
     books.value = data.books || []
     selectedIds.value = []
@@ -243,7 +257,7 @@ async function importOneBook(importId: number, bookId: string) {
     try {
       return await $fetch<Omit<BookResult, 'bookId' | 'error'>>('/api/weread/import/book', {
         method: 'POST',
-        body: { importId, apiKey: apiKey.value.trim(), bookId }
+        body: { inviteCode: inviteCode.value.trim(), importId, apiKey: apiKey.value.trim(), bookId }
       })
     } catch (e: unknown) {
       if (!isConnectionLost(e) || attempt >= waits.length) throw e
@@ -262,7 +276,10 @@ async function runImport() {
   Object.assign(progress, { done: 0, total: queue.length, currentTitle: '', startedAt: Date.now() })
   running.value = true
   try {
-    const { importId } = await $fetch<{ importId: number }>('/api/weread/import/start', { method: 'POST' })
+    const { importId } = await $fetch<{ importId: number }>('/api/weread/import/start', {
+      method: 'POST',
+      body: { inviteCode: inviteCode.value.trim() }
+    })
     for (const b of queue) {
       if (stopRequested.value) {
         stopped.value = true
@@ -295,7 +312,7 @@ async function runImport() {
     try {
       summary.value = await $fetch<ImportSummary>('/api/weread/import/finish', {
         method: 'POST',
-        body: { importId }
+        body: { inviteCode: inviteCode.value.trim(), importId }
       })
     } catch {
       // Every finished book is already saved; only the Import's counters are missing.

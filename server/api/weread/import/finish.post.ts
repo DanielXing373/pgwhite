@@ -1,10 +1,12 @@
 // POST /api/weread/import/finish — close an Import and compute its counters.
-// Body: { importId }
+// Body: { inviteCode, importId }
 import { getDbPool } from '../../../utils/db'
+import { assertImportInvite } from '../../../utils/importInvite'
 import { finishWereadImport } from '../../../utils/weread/persistImport'
 
 export default defineEventHandler(async event => {
   const body = await readBody(event).catch(() => ({}))
+  await assertImportInvite(body)
   const importId = Number(body?.importId)
   if (!Number.isInteger(importId) || importId <= 0) {
     throw createError({ statusCode: 400, statusMessage: 'importId required' })
