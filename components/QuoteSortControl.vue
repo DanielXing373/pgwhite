@@ -2,6 +2,16 @@
   <div class="quote-sort">
     <span class="quote-sort__label">{{ $t('sort.label') }}</span>
     <div class="quote-sort__toggle" role="group" :aria-label="$t('sort.label')">
+      <!-- 随机：已在随机时再点一次＝重新洗牌 -->
+      <button
+        type="button"
+        class="quote-sort__btn"
+        :class="{ 'quote-sort__btn--active': modelValue === 'random' }"
+        :title="modelValue === 'random' ? $t('sort.reshuffle') : undefined"
+        @click="pickRandom"
+      >
+        🎲 {{ $t('sort.random') }}
+      </button>
       <button
         type="button"
         class="quote-sort__btn"
@@ -23,7 +33,8 @@
 </template>
 
 <script setup lang="ts">
-export type QuoteSortOrder = 'asc' | 'desc'
+import type { QuoteSortOrder } from '~/composables/useQueryState'
+export type { QuoteSortOrder }
 
 const props = defineProps<{
   modelValue: QuoteSortOrder
@@ -31,7 +42,13 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: QuoteSortOrder): void
+  (e: 'reshuffle'): void
 }>()
+
+function pickRandom() {
+  if (props.modelValue === 'random') emit('reshuffle')
+  else emit('update:modelValue', 'random')
+}
 
 function setSort(value: QuoteSortOrder) {
   if (value !== props.modelValue) {

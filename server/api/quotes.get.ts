@@ -7,7 +7,7 @@
 import { getDbPool } from '../utils/db'
 import { getTagKindParams } from '../utils/tagKind'
 import { buildFilterSql } from '../utils/quoteFilters'
-import { buildQuotesBaseFrom, buildQuotesListSelect } from '../utils/quoteQueryParts'
+import { buildQuotesBaseFrom, buildQuotesListSelect, type QuoteListSort } from '../utils/quoteQueryParts'
 
 function parseJsonNamedList(raw: unknown): { id: string; name: string }[] {
   if (raw == null) return []
@@ -94,7 +94,11 @@ export default defineEventHandler(async event => {
 
   const lang = (query.lang === 'zh' || query.lang === 'en' ? query.lang : 'zh') as 'zh' | 'en'
   const dbLang = lang === 'zh' ? String(config.dbLangZh || 'zh') : String(config.dbLangEn || 'en')
-  const sortOrder = query.sort === 'desc' ? 'DESC' : 'ASC'
+  const sortOrder: QuoteListSort =
+    query.sort === 'random' ? 'RANDOM' : query.sort === 'desc' ? 'DESC' : 'ASC'
+  // Seed for sort=random: short [a-z0-9] string from the page; anything else falls back.
+  const seedRaw = String(query.seed ?? '')
+  const seed = /^[a-z0-9]{1,16}$/i.test(seedRaw) ? seedRaw : '0'
 
   const { fragments, params: filterParams } = buildFilterSql(query as Record<string, unknown>, config)
   const whereExtra = fragments.length ? `AND ${fragments.join(' AND ')}` : ''
@@ -121,6 +125,7 @@ export default defineEventHandler(async event => {
       kDevice,
       dbLang,
       ...filterParams,
+      ...(sortOrder === 'RANDOM' ? [seed] : []),
       pageSize,
       offset
     ]

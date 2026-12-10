@@ -1,6 +1,11 @@
 {
-  "site": { "title": "Pigeon White", "subtitle": "A Multi-dimensional Quote Library" },
-    "notice": { "message": "Welcome to pgWhite (demo dataset)" },
+  "site": {
+    "title": "Pigeon White",
+    "subtitle": "v1.4 · Library rebuild: re-imported and AI-tagged"
+  },
+  "notice": {
+    "message": "Welcome to pgWhite (demo dataset)"
+  },
   "search": {
     "placeholder": "Search sentence (exact match)",
     "placeholderExample": "e.g., sunset / friendship",
@@ -20,15 +25,19 @@
     "selected": "Selected",
     "clearAll": "Clear All",
     "clearGroup": "Clear Group",
-    "searchInGroup": "Search in group…",
+    "searchInGroup": "Search tags…",
+    "resizeHint": "Drag to resize, double-click to reset",
     "noMatch": "No matches",
+    "renovatingCharacters": "🛠️ Character tags are being renovated. Back soon.",
+    "renovatingTimes": "🛠️ Scene and time tags are being renovated. Back soon.",
     "matchAll": "Match all filters",
     "search": "Exact Search",
     "searchHint": "(Selected tags still apply)"
   },
   "results": {
     "empty": "No results found. 1,169 quotes are under processing.",
-    "count": "Search Results: {count} items",
+    "count": "Search Results: {count} items · {sort}",
+    "browseAll": "All {count} quotes · {sort}",
     "author": "Author",
     "book": "Book",
     "chapter": "Chapter",
@@ -42,8 +51,15 @@
   },
   "sort": {
     "label": "Sort",
+    "random": "Random",
+    "reshuffle": "Click again for a new random set",
     "newest": "Newest",
-    "oldest": "Oldest"
+    "oldest": "Oldest",
+    "mode": {
+      "random": "random order",
+      "desc": "newest first",
+      "asc": "oldest first"
+    }
   },
   "selected": {
     "none": "None (V1.0 only supports clear all, chips coming soon)",
@@ -73,5 +89,41 @@
   "dbPrototype": {
     "title": "Database Prototype Test",
     "testButton": "Backend Test"
+  },
+  "import": {
+    "link": "Import",
+    "beta": "Beta",
+    "title": "WeRead Import",
+    "sub": "Beta: this may not work smoothly yet.",
+    "back": "← Back to results",
+    "keyLabel": "WeRead Agent API Key",
+    "loadBooks": "Load notebooks",
+    "loading": "Loading…",
+    "notebooks": "Notebooks ({n})",
+    "selectNew": "Select books not yet imported",
+    "selectAll": "Select all",
+    "selectNone": "Clear",
+    "importSelected": "Start import ({n} books)",
+    "stop": "Stop after this book",
+    "safetyTitle": "Keep this page open while importing",
+    "safetyBody": "For safety, your WeRead API key stays in this page and is never stored on the server, so this page imports your books one at a time, which is slower. If the page closes, open it and import again: anything already imported is skipped.",
+    "progress": "Book {done} of {total}",
+    "current": "Importing: {title}",
+    "eta": "About {min} min left",
+    "etaUnknown": "Estimating time left…",
+    "stopped": "Stopped. Select the remaining books next time to import them.",
+    "done": "All done",
+    "importedBadge": "{n} quotes imported",
+    "stats": "Progress {p}% · Notes {notes} · Reviews {reviews}",
+    "bookResult": "{quotes} new quotes ({published} public), {notes} notes, {already} imported before",
+    "bookFailed": "Failed: {error}",
+    "resultTitle": "Import result",
+    "resultSummary": "{books} books, {quotes} new quotes, {published} added to the community library",
+    "resultStatus": "Import #{id} · status: {status}",
+    "view": "View",
+    "loadFailed": "Failed to load notebooks",
+    "importFailed": "Import failed",
+    "leaveWarning": "The import is not finished. Leaving will interrupt it.",
+    "connectionLost": "Lost the connection to the server, so the import has paused. Books already finished are saved. Once the server is running, select the books not yet imported and start again; it continues where it stopped."
   }
-  }
+}

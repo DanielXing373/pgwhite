@@ -55,3 +55,5 @@ research/retrieval/formal-study/el2/human-study/
 
 长日将尽笔记.txt
 outdated_import_example.txt
+# 1.4 rebuild: one-off DB scripts, raw model outputs and run logs stay local only
+research/rebuild-audit/

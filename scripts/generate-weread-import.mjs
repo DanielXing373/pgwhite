@@ -15,7 +15,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(__dirname, '..')
 const OUT = resolve(ROOT, 'pgwhite_weread_import.sql')
 const GATEWAY = 'https://i.weread.qq.com/api/agent/gateway'
-const SKILL_VERSION = '1.0.3'
+const SKILL_VERSION = '1.0.6'
 
 /** 要导入的微信读书 bookId；按笔记本最近活动排序 */
 const WEREAD_BOOK_IDS = [

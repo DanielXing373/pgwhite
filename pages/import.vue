@@ -1,17 +1,17 @@
-<!-- PGWhite 1.2 — Live WeRead Import (R&D / Daniel MVP) -->
+<!-- PGWhite WeRead Import (Beta). Text follows the site language (zh / en). -->
 <template>
   <div class="import-page">
     <header class="import-header">
-      <h1 class="import-title">WeRead Import</h1>
-      <p class="import-sub">
-        R&amp;D MVP · API key is used only for this request (not stored).
-        Homepage remains Tag / Filter → Result.
-      </p>
-      <NuxtLink to="/" class="import-home-link">← Back to Result</NuxtLink>
+      <h1 class="import-title">
+        {{ t('import.title') }}
+        <span class="beta-badge">{{ t('import.beta') }}</span>
+      </h1>
+      <p class="import-sub">{{ t('import.sub') }}</p>
+      <NuxtLink to="/" class="import-home-link">{{ t('import.back') }}</NuxtLink>
     </header>
 
     <section class="import-card">
-      <label class="import-label" for="weread-key">WeRead Agent API Key</label>
+      <label class="import-label" for="weread-key">{{ t('import.keyLabel') }}</label>
       <input
         id="weread-key"
         v-model="apiKey"
@@ -19,40 +19,75 @@
         type="password"
         autocomplete="off"
         placeholder="wrk-…"
-        :disabled="busy"
+        :disabled="running || loading"
       />
       <div class="import-actions">
-        <button class="import-btn" type="button" :disabled="busy || !apiKey.trim()" @click="loadNotebooks">
-          {{ busy && step === 'notebooks' ? 'Loading…' : 'Load notebooks' }}
+        <button class="import-btn" type="button" :disabled="running || loading || !apiKey.trim()" @click="loadNotebooks">
+          {{ loading ? t('import.loading') : t('import.loadBooks') }}
         </button>
       </div>
       <p v-if="error" class="import-error">{{ error }}</p>
     </section>
 
+    <section v-if="running || progress.total" class="import-card import-progress-card">
+      <p class="import-safety-title">{{ t('import.safetyTitle') }}</p>
+      <p class="import-safety-body">{{ t('import.safetyBody') }}</p>
+      <div class="progress-track" role="progressbar" :aria-valuenow="progress.done" :aria-valuemax="progress.total">
+        <div class="progress-fill" :style="{ width: progressPercent + '%' }" />
+      </div>
+      <p class="progress-line">
+        {{ t('import.progress', { done: progress.done, total: progress.total }) }}
+        <template v-if="running">
+          · {{ etaMinutes == null ? t('import.etaUnknown') : t('import.eta', { min: etaMinutes }) }}
+        </template>
+      </p>
+      <p v-if="running && progress.currentTitle" class="progress-line">
+        {{ t('import.current', { title: progress.currentTitle }) }}
+      </p>
+      <p v-if="!running && stopped" class="progress-line">{{ t('import.stopped') }}</p>
+      <p v-else-if="!running && summary" class="progress-line progress-done">{{ t('import.done') }}</p>
+      <div v-if="running" class="import-actions">
+        <button class="import-btn import-btn--ghost" type="button" :disabled="stopRequested" @click="stopRequested = true">
+          {{ t('import.stop') }}
+        </button>
+      </div>
+    </section>
+
+    <section v-if="summary" class="import-card import-result">
+      <h2 class="import-h2">{{ t('import.resultTitle') }}</h2>
+      <p>
+        {{ t('import.resultSummary', { books: bookResults.length, quotes: totalNewQuotes, published: totalPublished }) }}
+      </p>
+      <p class="import-hint">{{ t('import.resultStatus', { id: summary.importId, status: summary.status }) }}</p>
+    </section>
+
     <section v-if="books.length" class="import-card">
       <div class="import-picker-head">
-        <h2 class="import-h2">Notebooks ({{ books.length }})</h2>
+        <h2 class="import-h2">{{ t('import.notebooks', { n: books.length }) }}</h2>
         <div class="import-actions">
-          <button class="import-btn import-btn--ghost" type="button" :disabled="busy" @click="selectValidationPair">
-            Select validation pair
+          <button class="import-btn import-btn--ghost" type="button" :disabled="running" @click="selectNew">
+            {{ t('import.selectNew') }}
+          </button>
+          <button class="import-btn import-btn--ghost" type="button" :disabled="running" @click="selectAll">
+            {{ t('import.selectAll') }}
+          </button>
+          <button class="import-btn import-btn--ghost" type="button" :disabled="running" @click="selectedIds = []">
+            {{ t('import.selectNone') }}
           </button>
           <button
             class="import-btn import-btn--primary"
             type="button"
-            :disabled="busy || selectedIds.length === 0"
+            :disabled="running || selectedIds.length === 0"
             @click="runImport"
           >
-            {{ busy && step === 'import' ? 'Importing…' : `Import selected (${selectedIds.length})` }}
+            {{ t('import.importSelected', { n: selectedIds.length }) }}
           </button>
         </div>
       </div>
-      <p class="import-hint">
-        Validation books: 如果在冬夜，一个旅人 · 索拉里斯星（译林幻系列）. Do not bulk-import all books on first run.
-      </p>
       <ul class="book-list">
         <li v-for="b in books" :key="b.bookId" class="book-row">
           <label class="book-row-label">
-            <input v-model="selectedIds" type="checkbox" :value="b.bookId" :disabled="busy" />
+            <input v-model="selectedIds" type="checkbox" :value="b.bookId" :disabled="running" />
             <img
               v-if="b.cover"
               class="book-cover"
@@ -63,37 +98,40 @@
             />
             <div v-else class="book-cover book-cover--ph" aria-hidden="true" />
             <div class="book-meta">
-              <div class="book-title">{{ b.title }}</div>
+              <div class="book-title">
+                {{ b.title }}
+                <span v-if="b.importedQuotes > 0" class="book-imported">
+                  {{ t('import.importedBadge', { n: b.importedQuotes }) }}
+                </span>
+              </div>
               <div class="book-author">{{ b.author }}</div>
               <div class="book-stats">
-                Progress {{ b.readingProgress }}% · Notes {{ b.noteCount }} · Reviews {{ b.reviewCount }}
+                {{ t('import.stats', { p: b.readingProgress, notes: b.noteCount, reviews: b.reviewCount }) }}
+              </div>
+              <div v-if="resultByBook[b.bookId]" class="book-result" :class="{ 'book-result--error': resultByBook[b.bookId]!.error }">
+                <template v-if="resultByBook[b.bookId]!.error">
+                  {{ t('import.bookFailed', { error: resultByBook[b.bookId]!.error }) }}
+                </template>
+                <template v-else>
+                  {{
+                    t('import.bookResult', {
+                      quotes: resultByBook[b.bookId]!.newQuotes,
+                      published: resultByBook[b.bookId]!.publishedQuotes,
+                      notes: resultByBook[b.bookId]!.newNotes,
+                      already: resultByBook[b.bookId]!.alreadyImported
+                    })
+                  }}
+                  <NuxtLink
+                    v-if="resultByBook[b.bookId]!.pgBookId"
+                    class="import-home-link"
+                    :to="{ path: '/', query: { books: String(resultByBook[b.bookId]!.pgBookId) } }"
+                  >
+                    {{ t('import.view') }}
+                  </NuxtLink>
+                </template>
               </div>
             </div>
           </label>
-        </li>
-      </ul>
-    </section>
-
-    <section v-if="result" class="import-card import-result">
-      <h2 class="import-h2">Import result</h2>
-      <p>
-        Import #{{ result.importId }} · status
-        <strong>{{ result.status }}</strong>
-      </p>
-      <p>
-        Items: total {{ result.counters.total_items }}, successful
-        {{ result.counters.successful_items }}, failed {{ result.counters.failed_items }}
-      </p>
-      <ul>
-        <li v-for="b in result.books" :key="b.wereadBookId">
-          {{ b.title }} → PG book {{ b.pgBookId }} · {{ b.quoteIds.length }} quotes
-          <NuxtLink
-            v-if="b.pgBookId"
-            class="import-home-link"
-            :to="{ path: '/', query: { books: String(b.pgBookId) } }"
-          >
-            View in Result
-          </NuxtLink>
         </li>
       </ul>
     </section>
@@ -109,46 +147,72 @@ type NotebookBook = {
   readingProgress: number
   noteCount: number
   reviewCount: number
+  importedQuotes: number
 }
 
-type ImportResult = {
-  importId: number
-  status: string
-  counters: {
-    total_items: number
-    successful_items: number
-    failed_items: number
-  }
-  books: Array<{
-    wereadBookId: string
-    pgBookId: number
-    title: string
-    quoteIds: number[]
-  }>
+type BookResult = {
+  bookId: string
+  pgBookId: number | null
+  newQuotes: number
+  publishedQuotes: number
+  newNotes: number
+  alreadyImported: number
+  error: string | null
 }
 
-const VALIDATION_TITLES = ['如果在冬夜，一个旅人', '索拉里斯星（译林幻系列）']
+type ImportSummary = { importId: number; status: string }
 
+const { t } = useI18n()
 const apiKey = ref('')
 const books = ref<NotebookBook[]>([])
 const selectedIds = ref<string[]>([])
-const busy = ref(false)
-const step = ref<'idle' | 'notebooks' | 'import'>('idle')
+const loading = ref(false)
+const running = ref(false)
+const stopRequested = ref(false)
+const stopped = ref(false)
 const error = ref('')
-const result = ref<ImportResult | null>(null)
+const summary = ref<ImportSummary | null>(null)
+const bookResults = ref<BookResult[]>([])
+const progress = reactive({ done: 0, total: 0, currentTitle: '', startedAt: 0 })
 
-function selectValidationPair() {
-  const ids = books.value
-    .filter(b => VALIDATION_TITLES.some(t => b.title.includes(t) || t.includes(b.title)))
-    .map(b => b.bookId)
-  selectedIds.value = ids
+const resultByBook = computed(() => Object.fromEntries(bookResults.value.map(r => [r.bookId, r])))
+const progressPercent = computed(() =>
+  progress.total ? Math.round((progress.done / progress.total) * 100) : 0
+)
+const etaMinutes = computed(() => {
+  if (progress.done === 0 || !progress.startedAt) return null
+  const perBook = (Date.now() - progress.startedAt) / progress.done
+  return Math.max(1, Math.ceil((perBook * (progress.total - progress.done)) / 60000))
+})
+const totalNewQuotes = computed(() => bookResults.value.reduce((s, r) => s + r.newQuotes, 0))
+const totalPublished = computed(() => bookResults.value.reduce((s, r) => s + r.publishedQuotes, 0))
+
+function errorText(e: unknown, fallback: string): string {
+  const err = e as { data?: { statusMessage?: string }; statusMessage?: string; message?: string }
+  return err?.data?.statusMessage || err?.statusMessage || err?.message || fallback
 }
+
+function selectNew() {
+  selectedIds.value = books.value.filter(b => b.importedQuotes === 0).map(b => b.bookId)
+}
+
+function selectAll() {
+  selectedIds.value = books.value.map(b => b.bookId)
+}
+
+function warnBeforeLeave(e: BeforeUnloadEvent) {
+  if (!running.value) return
+  e.preventDefault()
+  e.returnValue = t('import.leaveWarning')
+}
+
+onMounted(() => window.addEventListener('beforeunload', warnBeforeLeave))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeLeave))
+onBeforeRouteLeave(() => (running.value ? window.confirm(t('import.leaveWarning')) : true))
 
 async function loadNotebooks() {
   error.value = ''
-  result.value = null
-  busy.value = true
-  step.value = 'notebooks'
+  loading.value = true
   try {
     const data = await $fetch<{ books: NotebookBook[] }>('/api/weread/notebooks', {
       method: 'POST',
@@ -157,35 +221,92 @@ async function loadNotebooks() {
     books.value = data.books || []
     selectedIds.value = []
   } catch (e: unknown) {
-    const err = e as { data?: { statusMessage?: string }; statusMessage?: string; message?: string }
-    error.value = err?.data?.statusMessage || err?.statusMessage || err?.message || 'Failed to load notebooks'
+    error.value = errorText(e, t('import.loadFailed'))
     books.value = []
   } finally {
-    busy.value = false
-    step.value = 'idle'
+    loading.value = false
+  }
+}
+
+/** No HTTP response at all: the server is down or the network dropped. */
+function isConnectionLost(e: unknown): boolean {
+  const err = e as { response?: unknown; statusCode?: number }
+  return !err?.response && !err?.statusCode
+}
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+/** One book; a lost connection is retried a few times before giving up. */
+async function importOneBook(importId: number, bookId: string) {
+  const waits = [3000, 10000, 30000]
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await $fetch<Omit<BookResult, 'bookId' | 'error'>>('/api/weread/import/book', {
+        method: 'POST',
+        body: { importId, apiKey: apiKey.value.trim(), bookId }
+      })
+    } catch (e: unknown) {
+      if (!isConnectionLost(e) || attempt >= waits.length) throw e
+      await sleep(waits[attempt]!)
+    }
   }
 }
 
 async function runImport() {
   error.value = ''
-  result.value = null
-  busy.value = true
-  step.value = 'import'
+  summary.value = null
+  bookResults.value = []
+  stopRequested.value = false
+  stopped.value = false
+  const queue = books.value.filter(b => selectedIds.value.includes(b.bookId))
+  Object.assign(progress, { done: 0, total: queue.length, currentTitle: '', startedAt: Date.now() })
+  running.value = true
   try {
-    const data = await $fetch<ImportResult>('/api/weread/import', {
-      method: 'POST',
-      body: {
-        apiKey: apiKey.value.trim(),
-        bookIds: selectedIds.value
+    const { importId } = await $fetch<{ importId: number }>('/api/weread/import/start', { method: 'POST' })
+    for (const b of queue) {
+      if (stopRequested.value) {
+        stopped.value = true
+        break
       }
-    })
-    result.value = data
+      progress.currentTitle = b.title
+      try {
+        const r = await importOneBook(importId, b.bookId)
+        bookResults.value.push({ ...r, bookId: b.bookId, error: null })
+        b.importedQuotes += r.newQuotes
+      } catch (e: unknown) {
+        if (isConnectionLost(e)) {
+          // The server is unreachable: stop instead of marking every remaining book failed.
+          error.value = t('import.connectionLost')
+          stopped.value = true
+          break
+        }
+        bookResults.value.push({
+          bookId: b.bookId,
+          pgBookId: null,
+          newQuotes: 0,
+          publishedQuotes: 0,
+          newNotes: 0,
+          alreadyImported: 0,
+          error: errorText(e, t('import.importFailed'))
+        })
+      }
+      progress.done++
+    }
+    try {
+      summary.value = await $fetch<ImportSummary>('/api/weread/import/finish', {
+        method: 'POST',
+        body: { importId }
+      })
+    } catch {
+      // Every finished book is already saved; only the Import's counters are missing.
+      if (!error.value) error.value = t('import.connectionLost')
+    }
+    selectedIds.value = []
   } catch (e: unknown) {
-    const err = e as { data?: { statusMessage?: string }; statusMessage?: string; message?: string }
-    error.value = err?.data?.statusMessage || err?.statusMessage || err?.message || 'Import failed'
+    error.value = errorText(e, t('import.importFailed'))
   } finally {
-    busy.value = false
-    step.value = 'idle'
+    running.value = false
+    progress.currentTitle = ''
   }
 }
 </script>
@@ -319,6 +440,63 @@ async function runImport() {
   color: #a8a29e;
   font-size: 0.8rem;
   margin-top: 0.15rem;
+}
+.beta-badge {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  vertical-align: middle;
+  color: #9a3412;
+  background: #ffedd5;
+}
+.import-progress-card {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+.import-safety-title {
+  font-weight: 600;
+  margin: 0 0 0.3rem;
+}
+.import-safety-body {
+  color: #57534e;
+  font-size: 0.88rem;
+  margin: 0 0 0.8rem;
+}
+.progress-track {
+  height: 8px;
+  border-radius: 999px;
+  background: #e7e5e4;
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  background: #1c1917;
+  transition: width 0.3s ease;
+}
+.progress-line {
+  margin: 0.5rem 0 0;
+  font-size: 0.9rem;
+}
+.progress-done {
+  color: #15803d;
+  font-weight: 600;
+}
+.book-result {
+  margin-top: 0.2rem;
+  font-size: 0.8rem;
+  color: #15803d;
+}
+.book-result--error {
+  color: #b91c1c;
+}
+.book-imported {
+  margin-left: 0.4rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: #15803d;
 }
 .import-result ul {
   padding-left: 1.1rem;

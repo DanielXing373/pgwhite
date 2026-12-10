@@ -1,6 +1,11 @@
 {
-  "site": { "title": "鸽白词句库", "subtitle": "多维度词句检索" },
-    "notice": { "message": "欢迎使用 pgWhite（示例数据演示版）" },
+  "site": {
+    "title": "鸽白词句库",
+    "subtitle": "v1.4 · 词库重建：重新导入，AI 标注"
+  },
+  "notice": {
+    "message": "欢迎使用 pgWhite（示例数据演示版）"
+  },
   "search": {
     "placeholder": "搜索句子文本（精确包含）",
     "placeholderExample": "如：日落 / friendship",
@@ -20,15 +25,19 @@
     "selected": "当前已选",
     "clearAll": "清空全部",
     "clearGroup": "清空本组",
-    "searchInGroup": "组内搜索…",
+    "searchInGroup": "搜索标签…",
+    "resizeHint": "上下拖动改变高度，双击恢复",
     "noMatch": "无匹配项",
+    "renovatingCharacters": "🛠️ 人物标签正在翻新中，修好后很快回来。",
+    "renovatingTimes": "🛠️ 场景时间标签正在翻新中，修好后很快回来。",
     "matchAll": "满足所有筛选",
     "search": "精准搜索",
     "searchHint": "（所选标签仍适用）"
   },
   "results": {
     "empty": "未找到结果。词库正在扩充中，更多内容即将到来！",
-    "count": "搜索结果：共 {count} 条",
+    "count": "搜索结果：共 {count} 条 · {sort}",
+    "browseAll": "全部 {count} 条句子 · {sort}",
     "author": "作者",
     "book": "书籍",
     "chapter": "章节",
@@ -42,8 +51,15 @@
   },
   "sort": {
     "label": "排序",
+    "random": "随机",
+    "reshuffle": "再点一次，换一批随机句子",
     "newest": "最新",
-    "oldest": "最早"
+    "oldest": "最早",
+    "mode": {
+      "random": "随机排序",
+      "desc": "最新在前",
+      "asc": "最早在前"
+    }
   },
   "selected": {
     "none": "暂无（V1.0 仅清空全部，后续接上 Chips）",
@@ -73,5 +89,41 @@
   "dbPrototype": {
     "title": "数据库原型测试",
     "testButton": "后端测试用"
+  },
+  "import": {
+    "link": "导入",
+    "beta": "测试版",
+    "title": "微信读书导入",
+    "sub": "测试版功能，可能还不稳定。",
+    "back": "← 返回首页",
+    "keyLabel": "微信读书 API Key",
+    "loadBooks": "读取书架",
+    "loading": "读取中…",
+    "notebooks": "书架（{n} 本）",
+    "selectNew": "全选未导入的书",
+    "selectAll": "全选",
+    "selectNone": "清空",
+    "importSelected": "开始导入（{n} 本）",
+    "stop": "导完这本后停止",
+    "safetyTitle": "导入时请不要关闭或刷新这个页面",
+    "safetyBody": "为了安全，你的微信读书 API Key 只保存在这个页面里，不会存到服务器。所以导入由这个页面一本一本地完成，速度会慢一些。如果中途关闭了，重新打开再导入一次就行：已经导入的内容会自动跳过。",
+    "progress": "第 {done} / {total} 本",
+    "current": "正在导入：{title}",
+    "eta": "预计还需 {min} 分钟",
+    "etaUnknown": "正在估算剩余时间…",
+    "stopped": "已停止。还没导入的书，下次再选上导入即可。",
+    "done": "全部完成",
+    "importedBadge": "已导入 {n} 句",
+    "stats": "阅读进度 {p}% · 笔记 {notes} · 想法 {reviews}",
+    "bookResult": "新增 {quotes} 句（公开 {published}），笔记 {notes}，之前已导入 {already}",
+    "bookFailed": "失败：{error}",
+    "resultTitle": "导入结果",
+    "resultSummary": "共 {books} 本书，新增 {quotes} 句，其中 {published} 句进入公共库",
+    "resultStatus": "导入编号 {id} · 状态：{status}",
+    "view": "查看",
+    "loadFailed": "读取书架失败",
+    "importFailed": "导入失败",
+    "leaveWarning": "导入还没完成，离开会中断导入。",
+    "connectionLost": "和服务器的连接断了，导入已暂停。已经导完的书都保存好了。确认开发服务器在运行后，点“全选未导入的书”再导一次，会从没导完的书接着导。"
   }
-  }
+}

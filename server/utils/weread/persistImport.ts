@@ -1,17 +1,22 @@
 // =====================================================
-// PGWhite WeRead import persistence
-// Dual provenance: ImportItem→LibraryEntry and LibraryEntry.import_id→Import
-// 1.3: Personal Quote always kept; canonical match = relationship only (no merge).
+// PGWhite WeRead import persistence (1.4)
+//
+// One Import spans many requests: start → one request per book → finish.
+// The browser drives the loop so the reader's WeRead key never leaves the page
+// for longer than one request and is never stored. Each book is written in its
+// own transaction, so a closed page loses at most the book in progress; running
+// the import again skips everything already imported.
+//
+// Dual provenance: ImportItem→LibraryEntry and LibraryEntry.import_id→Import.
+// Canonical match is a relationship only (no merge). 1.4 rule: a quote with no
+// match in Community for the same book is published to Community at import time.
 // =====================================================
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise'
-import {
-  insertPersonalAnnotation,
-  matchPersonalQuoteAgainstCommunity
-} from '../canonicalMatching/persist'
-import type {
-  MatchDecisionStatus,
-  PublicationEligibility
-} from '../canonicalMatching/types'
+import { decideCanonicalMatch } from '../canonicalMatching/decide'
+import { loadCommunityCandidatesForBook } from '../canonicalMatching/persist'
+import type { MatchDecision } from '../canonicalMatching/types'
+import { authorFlagFor, DEFAULT_AUTHOR_EMOJI, canonicalAuthorName } from '~~/shared/authorFlag.mjs'
+import authorFlags from '../../../database/display-emoji/author-flags.json'
 import {
   deriveImportStatusFromItems,
   summarizeItemCounts,
@@ -25,6 +30,17 @@ import {
   type WereadChapterInfo,
   type WereadReviewItem
 } from './parseItems'
+import { planBookImport, type ExistingQuote, type PlannedQuote } from './planImport'
+
+/**
+ * 1.4 decision (Daniel, 2026-12-09): until Publish / Contribute exist, an imported
+ * quote that has no match in Community for the same book goes straight into
+ * Community. Matched or possibly-matched quotes stay Personal; a later
+ * merge-request style flow decides those.
+ */
+export const AUTO_PUBLISH_UNMATCHED_IMPORTS = true
+
+export const WEREAD_SOURCE = 'weread'
 
 export type PersistBookInput = {
   wereadBookId: string
@@ -34,16 +50,21 @@ export type PersistBookInput = {
   reviews: WereadReviewItem[]
 }
 
-export type PersistQuoteMatchSummary = {
-  quoteId: number
-  matchStatus: MatchDecisionStatus
-  publicationEligibility: PublicationEligibility
-  relatedCommunityQuoteIds: number[]
+export type BookImportSummary = {
+  wereadBookId: string
+  pgBookId: number
+  title: string
+  newQuotes: number
+  publishedQuotes: number
+  newNotes: number
+  alreadyImported: number
+  duplicates: number
+  skippedThoughts: number
+  quoteIds: number[]
 }
 
-export type PersistImportResult = {
+export type ImportSummary = {
   importId: number
-  userId: number
   status: string
   counters: {
     total_items: number
@@ -51,15 +72,6 @@ export type PersistImportResult = {
     successful_items: number
     failed_items: number
   }
-  books: Array<{
-    wereadBookId: string
-    pgBookId: number
-    title: string
-    bookmarkItems: number
-    reviewItems: number
-    quoteIds: number[]
-    quoteMatches: PersistQuoteMatchSummary[]
-  }>
 }
 
 async function resolveDanielUserId(conn: PoolConnection): Promise<number> {
@@ -76,12 +88,17 @@ async function resolveDanielUserId(conn: PoolConnection): Promise<number> {
   return Number(rows[0]!.id)
 }
 
-/** Exact zh name match only — no fuzzy canonical matching (1.3). */
+/**
+ * Exact zh name match only — no fuzzy matching. The stored name drops the leading
+ * nationality bracket, "著" and translator credits ("[英]石黑一雄" → "石黑一雄",
+ * "[俄]陀思妥耶夫斯基著 王语之 译" → "陀思妥耶夫斯基"); the flag shows nationality.
+ */
 export async function findOrCreateAuthorId(
   conn: PoolConnection,
   authorZh: string
 ): Promise<number> {
-  const name = authorZh.trim() || '未知作者'
+  const raw = authorZh.trim() || '未知作者'
+  const name = canonicalAuthorName(raw, authorFlags)
   const [existing] = await conn.query<RowDataPacket[]>(
     `SELECT at.author_id AS id
      FROM author_translations at
@@ -91,45 +108,47 @@ export async function findOrCreateAuthorId(
   )
   if (existing.length) return Number(existing[0]!.id)
 
+  // Nationality flag from database/display-emoji/author-flags.json (name, then [英]-style prefix).
+  const emoji = authorFlagFor(raw, authorFlags) ?? DEFAULT_AUTHOR_EMOJI
   const [ins] = await conn.query<ResultSetHeader>(
-    `INSERT INTO authors (emoji) VALUES ('📖')`
+    `INSERT INTO authors (emoji) VALUES (?)`,
+    [emoji]
   )
   const authorId = Number(ins.insertId)
+  // Chinese only: the English site keeps its own library (1.4 decision).
   await conn.query(
     `INSERT INTO author_translations (author_id, language_code, name)
-     VALUES (?, 'zh', ?), (?, 'en', ?)`,
-    [authorId, name, authorId, name]
+     VALUES (?, 'zh', ?)`,
+    [authorId, name]
   )
   return authorId
 }
 
-/** Exact title + author_id match — no fuzzy matching. */
-export async function findOrCreateBookId(
+/**
+ * A book is an edition, identified by its source id (WeRead bookId). Two
+ * translations of one work are two books even if their titles match.
+ */
+export async function findOrCreateSourceBookId(
   conn: PoolConnection,
-  authorId: number,
-  titleZh: string
+  opts: { authorId: number; titleZh: string; source: string; sourceBookId: string }
 ): Promise<number> {
-  const title = titleZh.trim() || '未命名'
   const [existing] = await conn.query<RowDataPacket[]>(
-    `SELECT b.id AS id
-     FROM books b
-     INNER JOIN book_translations bt
-       ON bt.book_id = b.id AND bt.language_code = 'zh' AND bt.title = ?
-     WHERE b.author_id = ?
-     LIMIT 1`,
-    [title, authorId]
+    `SELECT id FROM books WHERE source = ? AND source_book_id = ? LIMIT 1`,
+    [opts.source, opts.sourceBookId]
   )
   if (existing.length) return Number(existing[0]!.id)
 
+  const title = opts.titleZh.trim() || '未命名'
   const [ins] = await conn.query<ResultSetHeader>(
-    `INSERT INTO books (author_id, emoji) VALUES (?, '📚')`,
-    [authorId]
+    `INSERT INTO books (author_id, emoji, source, source_book_id) VALUES (?, '📚', ?, ?)`,
+    [opts.authorId, opts.source, opts.sourceBookId]
   )
   const bookId = Number(ins.insertId)
+  // Chinese only: the English site keeps its own library (1.4 decision).
   await conn.query(
     `INSERT INTO book_translations (book_id, language_code, title)
-     VALUES (?, 'zh', ?), (?, 'en', ?)`,
-    [bookId, title, bookId, title]
+     VALUES (?, 'zh', ?)`,
+    [bookId, title]
   )
   return bookId
 }
@@ -143,352 +162,457 @@ function chapterTitleFromList(
   return hit?.title ? String(hit.title) : null
 }
 
-/**
- * Insert a Personal Quote row. Never reuses/replaces a Community Quote row.
- * Matcher may later attach a relationship; text always remains this import's text.
- */
-async function insertPersonalQuoteWithZh(
-  conn: PoolConnection,
-  opts: {
-    bookId: number
-    content: string
-    sourceChapterUid: string | null
-    chapterTitle: string | null
-  }
-): Promise<number> {
-  const [ins] = await conn.query<ResultSetHeader>(
-    `INSERT INTO quotes
-       (book_id, corpus_layer, source_chapter_uid, chapter_title, publication_eligibility)
-     VALUES (?, 'personal', ?, ?, NULL)`,
-    [opts.bookId, opts.sourceChapterUid, opts.chapterTitle]
-  )
-  const quoteId = Number(ins.insertId)
-  await conn.query(
-    `INSERT INTO quote_translations (quote_id, language_code, content)
-     VALUES (?, 'zh', ?)`,
-    [quoteId, opts.content]
-  )
-  return quoteId
-}
-
-async function runCanonicalMatchForPersonalQuote(
-  conn: PoolConnection,
-  opts: {
-    quoteId: number
-    content: string
-    bookId: number
-    sourceChapterUid: string | null
-  }
-): Promise<PersistQuoteMatchSummary> {
-  const decision = await matchPersonalQuoteAgainstCommunity(conn, {
-    sourceQuoteId: opts.quoteId,
-    sourceText: opts.content,
-    sourceBookId: opts.bookId,
-    sourceChapterUid: opts.sourceChapterUid
-  })
-  return {
-    quoteId: opts.quoteId,
-    matchStatus: decision.status,
-    publicationEligibility: decision.publicationEligibility,
-    relatedCommunityQuoteIds: decision.relations.map((r) => r.targetQuoteId)
-  }
-}
-
-async function ensureLibraryEntry(
+/** WeRead ids this user already imported (any status except failed, which may be retried). */
+async function loadImportedExternalIds(
   conn: PoolConnection,
   userId: number,
-  quoteId: number,
-  importId: number
-): Promise<number> {
-  await conn.query(
-    `INSERT INTO library_entries (user_id, quote_id, import_id)
-     VALUES (?, ?, ?)
-     ON DUPLICATE KEY UPDATE
-       import_id = IF(library_entries.import_id IS NULL, VALUES(import_id), library_entries.import_id)`,
-    [userId, quoteId, importId]
-  )
+  externalIds: string[]
+): Promise<Set<string>> {
+  if (!externalIds.length) return new Set()
   const [rows] = await conn.query<RowDataPacket[]>(
-    `SELECT id FROM library_entries WHERE user_id = ? AND quote_id = ? LIMIT 1`,
-    [userId, quoteId]
+    `SELECT DISTINCT ii.external_id
+       FROM import_items ii
+       JOIN imports i ON i.id = ii.import_id
+      WHERE i.user_id = ? AND ii.status <> 'failed' AND ii.external_id IN (?)`,
+    [userId, externalIds]
   )
-  if (!rows.length) {
-    throw new Error('library_entry missing after upsert')
-  }
-  return Number(rows[0]!.id)
+  return new Set(rows.map((r) => String(r.external_id)))
 }
 
-async function insertImportItem(
+/** Quotes of this book already in the user's library, with the position they were imported from. */
+async function loadExistingQuotes(
   conn: PoolConnection,
-  opts: {
-    importId: number
-    externalId: string
-    rawPayload: Record<string, unknown>
-    status: ImportItemStatus
-    libraryEntryId: number | null
-    errorMessage: string | null
+  userId: number,
+  bookId: number
+): Promise<ExistingQuote[]> {
+  const [rows] = await conn.query<RowDataPacket[]>(
+    `SELECT le.id AS library_entry_id, q.id AS quote_id, qt.content,
+            JSON_UNQUOTE(JSON_EXTRACT(ii.raw_payload, '$.item.range')) AS item_range,
+            JSON_UNQUOTE(JSON_EXTRACT(ii.raw_payload, '$.item.chapterUid')) AS item_chapter
+       FROM library_entries le
+       JOIN quotes q ON q.id = le.quote_id
+       JOIN quote_translations qt ON qt.quote_id = q.id AND qt.language_code = 'zh'
+       LEFT JOIN import_items ii
+         ON ii.library_entry_id = le.id AND ii.status = 'processed'
+        AND (JSON_EXTRACT(ii.raw_payload, '$.associatedBookmarkKey') IS NULL
+             OR JSON_TYPE(JSON_EXTRACT(ii.raw_payload, '$.associatedBookmarkKey')) = 'NULL')
+      WHERE le.user_id = ? AND q.book_id = ?
+      ORDER BY le.id`,
+    [userId, bookId]
+  )
+  const seen = new Set<number>()
+  const out: ExistingQuote[] = []
+  for (const r of rows) {
+    const entry = Number(r.library_entry_id)
+    if (seen.has(entry)) continue
+    seen.add(entry)
+    const ch = r.item_chapter == null || r.item_chapter === 'null' ? null : Number(r.item_chapter)
+    const range = r.item_range == null || r.item_range === 'null' ? null : String(r.item_range)
+    out.push({
+      text: String(r.content),
+      chapterUid: Number.isFinite(ch) ? ch : null,
+      range,
+      libraryEntryId: entry,
+      quoteId: Number(r.quote_id)
+    })
   }
-): Promise<'inserted' | 'duplicate'> {
-  assertNoCredentialInObject(opts.rawPayload)
-  try {
-    await conn.query(
-      `INSERT INTO import_items
-         (import_id, external_id, raw_payload, status, library_entry_id, error_message, processed_at)
-       VALUES (?, ?, CAST(? AS JSON), ?, ?, ?, CURRENT_TIMESTAMP)`,
-      [
-        opts.importId,
-        opts.externalId,
-        JSON.stringify(opts.rawPayload),
-        opts.status,
-        opts.libraryEntryId,
-        opts.errorMessage
-      ]
-    )
-    return 'inserted'
-  } catch (err: unknown) {
-    const e = err as { code?: string; errno?: number }
-    if (e?.code === 'ER_DUP_ENTRY' || e?.errno === 1062) return 'duplicate'
-    throw err
-  }
+  return out
 }
 
-export async function persistWereadImport(
-  pool: Pool,
-  books: PersistBookInput[]
-): Promise<PersistImportResult> {
+export async function startWereadImport(pool: Pool): Promise<{ importId: number; userId: number }> {
   const conn = await pool.getConnection()
-  const itemStatuses: ImportItemStatus[] = []
-  const bookSummaries: PersistImportResult['books'] = []
-
   try {
-    await conn.beginTransaction()
     const userId = await resolveDanielUserId(conn)
-
     const [impRes] = await conn.query<ResultSetHeader>(
       `INSERT INTO imports
          (user_id, source, provenance_type, status, started_at, reconstruction_key)
        VALUES (?, 'weread', 'runtime', 'processing', CURRENT_TIMESTAMP, NULL)`,
       [userId]
     )
-    const importId = Number(impRes.insertId)
+    return { importId: Number(impRes.insertId), userId }
+  } finally {
+    conn.release()
+  }
+}
 
-    for (const bookIn of books) {
-      const title = bookIn.title.trim() || String(bookIn.bookmarkList.book.title || '')
-      const author = bookIn.author.trim() || String(bookIn.bookmarkList.book.author || '未知作者')
-      const authorId = await findOrCreateAuthorId(conn, author)
-      const pgBookId = await findOrCreateBookId(conn, authorId, title)
+async function loadProcessingImport(
+  conn: PoolConnection,
+  importId: number
+): Promise<{ userId: number }> {
+  const [rows] = await conn.query<RowDataPacket[]>(
+    `SELECT user_id, status FROM imports WHERE id = ? AND source = 'weread' LIMIT 1`,
+    [importId]
+  )
+  if (!rows.length) throw createError({ statusCode: 404, statusMessage: 'Import not found' })
+  if (rows[0]!.status !== 'processing') {
+    throw createError({ statusCode: 409, statusMessage: 'Import is already finished' })
+  }
+  return { userId: Number(rows[0]!.user_id) }
+}
 
-      const quoteIds: number[] = []
-      const quoteMatches: PersistQuoteMatchSummary[] = []
-      const assocToEntry = new Map<string, { libraryEntryId: number; quoteId: number }>()
-      let bookmarkItems = 0
-      let reviewItems = 0
+/**
+ * Check that a multi-row INSERT got one contiguous id block, in row order, by reading
+ * the block back. Ids are then assigned to rows by position. Any gap or foreign row
+ * (e.g. a concurrent writer) throws, and the book's transaction rolls back.
+ */
+async function assertIdBlock(
+  conn: PoolConnection,
+  table: 'quotes' | 'library_entries',
+  firstId: number,
+  column: 'book_id' | 'quote_id',
+  expected: number[]
+): Promise<void> {
+  const lastId = firstId + expected.length - 1
+  const [rows] = await conn.query<RowDataPacket[]>(
+    `SELECT id, ${column} AS v FROM ${table} WHERE id BETWEEN ? AND ? ORDER BY id`,
+    [firstId, lastId]
+  )
+  const ok =
+    rows.length === expected.length &&
+    rows.every((r, i) => Number(r.id) === firstId + i && Number(r.v) === expected[i])
+  if (!ok) throw new Error(`Unexpected ${table} id block; book not imported`)
+}
 
-      for (const bm of bookIn.bookmarkList.bookmarks) {
-        bookmarkItems++
-        const externalId = `weread:bookmark:${bm.bookmarkId}`
-        try {
-          if (!bm.markText.trim()) {
-            const r = await insertImportItem(conn, {
-              importId,
-              externalId,
-              rawPayload: { kind: 'weread_bookmark', item: bm.raw },
-              status: 'failed',
-              libraryEntryId: null,
-              errorMessage: 'Empty markText'
-            })
-            itemStatuses.push(r === 'duplicate' ? 'duplicate' : 'failed')
-            continue
-          }
+type FreshQuote = {
+  pq: PlannedQuote
+  primaryReview: WereadReviewItem | null
+  primaryExternalId: string
+  chapterUid: string | null
+  chapterTitle: string | null
+  quoteId: number
+  entryId: number
+  decision: MatchDecision | null
+  published: boolean
+}
 
-          const sourceChapterUid =
-            bm.chapterUid == null ? null : String(bm.chapterUid)
-          const chapterTitle = chapterTitleFromList(
-            bookIn.bookmarkList.chapters,
-            bm.chapterUid
-          )
-          const quoteId = await insertPersonalQuoteWithZh(conn, {
-            bookId: pgBookId,
-            content: bm.markText,
-            sourceChapterUid,
-            chapterTitle
-          })
-          const libraryEntryId = await ensureLibraryEntry(conn, userId, quoteId, importId)
-          const r = await insertImportItem(conn, {
-            importId,
-            externalId,
-            rawPayload: {
-              kind: 'weread_bookmark',
-              item: bm.raw,
-              chapters: bookIn.bookmarkList.chapters,
-              book: bookIn.bookmarkList.book
-            },
-            status: 'processed',
-            libraryEntryId,
-            errorMessage: null
-          })
-          if (r === 'duplicate') {
-            itemStatuses.push('duplicate')
-            // Roll back orphan quote if item was duplicate — avoid litter.
-            // Unique is on import+external_id; duplicate within same import means retry.
-            await conn.query(`DELETE FROM quotes WHERE id = ?`, [quoteId])
-          } else {
-            itemStatuses.push('processed')
-            quoteIds.push(quoteId)
-            const matchSummary = await runCanonicalMatchForPersonalQuote(conn, {
-              quoteId,
-              content: bm.markText,
-              bookId: pgBookId,
-              sourceChapterUid
-            })
-            quoteMatches.push(matchSummary)
-            const key = associationKey(bm.bookId || bookIn.wereadBookId, bm.chapterUid, bm.range)
-            if (key) assocToEntry.set(key, { libraryEntryId, quoteId })
-          }
-        } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : 'bookmark persist failed'
-          const r = await insertImportItem(conn, {
-            importId,
-            externalId,
-            rawPayload: { kind: 'weread_bookmark', item: bm.raw },
-            status: 'failed',
-            libraryEntryId: null,
-            errorMessage: msg.slice(0, 500)
-          })
-          itemStatuses.push(r === 'duplicate' ? 'duplicate' : 'failed')
-        }
-      }
+/**
+ * Import one book inside its own transaction.
+ *
+ * Writes are batched (about 15 round trips per book, whatever its size): the database
+ * is remote, so per-quote round trips made a 300-quote book take ~10 minutes.
+ */
+export async function importWereadBook(
+  pool: Pool,
+  importId: number,
+  bookIn: PersistBookInput
+): Promise<BookImportSummary> {
+  const conn = await pool.getConnection()
+  try {
+    await conn.beginTransaction()
+    const { userId } = await loadProcessingImport(conn, importId)
 
-      for (const rv of bookIn.reviews) {
-        reviewItems++
-        const externalId = `weread:review:${rv.reviewId}`
-        try {
-          const key = associationKey(
-            rv.bookId || bookIn.wereadBookId,
-            rv.chapterUid,
-            rv.range
-          )
-          const linked = key ? assocToEntry.get(key) : undefined
+    const title = bookIn.title.trim() || String(bookIn.bookmarkList.book.title || '')
+    const author = bookIn.author.trim() || String(bookIn.bookmarkList.book.author || '未知作者')
+    const authorId = await findOrCreateAuthorId(conn, author)
+    const pgBookId = await findOrCreateSourceBookId(conn, {
+      authorId,
+      titleZh: title,
+      source: WEREAD_SOURCE,
+      sourceBookId: bookIn.wereadBookId
+    })
 
-          if (linked) {
-            // Reliable structural association: same ImportItem→LibraryEntry as highlight.
-            // Annotation is Personal metadata — never written onto a Community Quote.
-            const annotationText = rv.content.trim()
-            if (annotationText) {
-              await insertPersonalAnnotation(conn, {
-                libraryEntryId: linked.libraryEntryId,
-                content: annotationText,
-                source: 'weread_review',
-                externalId,
-                rawPayload: rv.raw
-              })
-            }
-            const r = await insertImportItem(conn, {
-              importId,
-              externalId,
-              rawPayload: {
-                kind: 'weread_review',
-                associatedBookmarkKey: key,
-                associatedQuoteId: linked.quoteId,
-                item: rv.raw
-              },
-              status: 'processed',
-              libraryEntryId: linked.libraryEntryId,
-              errorMessage: null
-            })
-            itemStatuses.push(r === 'duplicate' ? 'duplicate' : 'processed')
-            continue
-          }
+    const allIds = [
+      ...bookIn.bookmarkList.bookmarks.map((b) => `weread:bookmark:${b.bookmarkId}`),
+      ...bookIn.reviews.map((r) => `weread:review:${r.reviewId}`)
+    ]
+    const done = await loadImportedExternalIds(conn, userId, allIds)
+    const newBookmarks = bookIn.bookmarkList.bookmarks.filter(
+      (b) => !done.has(`weread:bookmark:${b.bookmarkId}`)
+    )
+    const newReviews = bookIn.reviews.filter((r) => !done.has(`weread:review:${r.reviewId}`))
+    const existing = await loadExistingQuotes(conn, userId, pgBookId)
+    const plan = planBookImport(newBookmarks, newReviews, existing)
 
-          // No reliable association — still import as its own Personal Quote when content exists.
-          // (1.2 orphan-review behavior retained; short labels remain product debt, not deleted.)
-          const text = rv.content.trim() || (rv.abstract || '').trim()
-          if (!text) {
-            const r = await insertImportItem(conn, {
-              importId,
-              externalId,
-              rawPayload: { kind: 'weread_review', item: rv.raw },
-              status: 'partial',
-              libraryEntryId: null,
-              errorMessage: 'Review has no content/abstract and no bookmark association'
-            })
-            itemStatuses.push(r === 'duplicate' ? 'duplicate' : 'partial')
-            continue
-          }
+    const summary: BookImportSummary = {
+      wereadBookId: bookIn.wereadBookId,
+      pgBookId,
+      title,
+      newQuotes: 0,
+      publishedQuotes: 0,
+      newNotes: 0,
+      alreadyImported: done.size,
+      duplicates: 0,
+      skippedThoughts: 0,
+      quoteIds: []
+    }
 
-          const sourceChapterUid =
-            rv.chapterUid == null ? null : String(rv.chapterUid)
-          const chapterTitle =
-            rv.chapterName ||
-            chapterTitleFromList(bookIn.bookmarkList.chapters, rv.chapterUid)
-          const quoteId = await insertPersonalQuoteWithZh(conn, {
-            bookId: pgBookId,
-            content: text,
-            sourceChapterUid,
-            chapterTitle
-          })
-          const libraryEntryId = await ensureLibraryEntry(conn, userId, quoteId, importId)
-          // Also keep annotation row for orphan review content (Personal metadata).
-          await insertPersonalAnnotation(conn, {
-            libraryEntryId,
-            content: text,
-            source: 'weread_review_orphan',
-            externalId,
-            rawPayload: rv.raw
-          })
-          const r = await insertImportItem(conn, {
-            importId,
-            externalId,
-            rawPayload: {
-              kind: 'weread_review',
-              associatedBookmarkKey: null,
-              item: rv.raw
-            },
-            status: 'processed',
-            libraryEntryId,
-            errorMessage: null
-          })
-          if (r === 'duplicate') {
-            itemStatuses.push('duplicate')
-            await conn.query(`DELETE FROM quotes WHERE id = ?`, [quoteId])
-          } else {
-            itemStatuses.push('processed')
-            quoteIds.push(quoteId)
-            quoteMatches.push(
-              await runCanonicalMatchForPersonalQuote(conn, {
-                quoteId,
-                content: text,
-                bookId: pgBookId,
-                sourceChapterUid
-              })
-            )
-          }
-        } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : 'review persist failed'
-          const r = await insertImportItem(conn, {
-            importId,
-            externalId,
-            rawPayload: { kind: 'weread_review', item: rv.raw },
-            status: 'failed',
-            libraryEntryId: null,
-            errorMessage: msg.slice(0, 500)
-          })
-          itemStatuses.push(r === 'duplicate' ? 'duplicate' : 'failed')
-        }
-      }
-
-      bookSummaries.push({
-        wereadBookId: bookIn.wereadBookId,
-        pgBookId,
-        title,
-        bookmarkItems,
-        reviewItems,
-        quoteIds,
-        quoteMatches
+    // ---- 1. New quotes: rows, translations, library entries -------------------------
+    const fresh: FreshQuote[] = []
+    for (const pq of plan.quotes) {
+      if (pq.origin === 'existing') continue
+      const primaryReview = pq.origin === 'review_abstract' ? pq.notes[0]!.review : null
+      fresh.push({
+        pq,
+        primaryReview,
+        primaryExternalId: pq.bookmark
+          ? `weread:bookmark:${pq.bookmark.bookmarkId}`
+          : `weread:review:${primaryReview!.reviewId}`,
+        chapterUid: pq.chapterUid == null ? null : String(pq.chapterUid),
+        chapterTitle:
+          chapterTitleFromList(bookIn.bookmarkList.chapters, pq.chapterUid) ||
+          primaryReview?.chapterName ||
+          null,
+        quoteId: 0,
+        entryId: 0,
+        decision: null,
+        published: false
       })
     }
 
-    const status = deriveImportStatusFromItems(itemStatuses)
-    const counters = summarizeItemCounts(itemStatuses)
+    if (fresh.length) {
+      const [qRes] = await conn.query<ResultSetHeader>(
+        `INSERT INTO quotes
+           (book_id, corpus_layer, source_chapter_uid, chapter_title, publication_eligibility)
+         VALUES ?`,
+        [fresh.map((f) => [pgBookId, 'personal', f.chapterUid, f.chapterTitle, null])]
+      )
+      const firstQuote = Number(qRes.insertId)
+      await assertIdBlock(conn, 'quotes', firstQuote, 'book_id', fresh.map(() => pgBookId))
+      fresh.forEach((f, i) => (f.quoteId = firstQuote + i))
+
+      await conn.query(
+        `INSERT INTO quote_translations (quote_id, language_code, content) VALUES ?`,
+        [fresh.map((f) => [f.quoteId, 'zh', f.pq.text])]
+      )
+
+      const [leRes] = await conn.query<ResultSetHeader>(
+        `INSERT INTO library_entries (user_id, quote_id, import_id) VALUES ?`,
+        [fresh.map((f) => [userId, f.quoteId, importId])]
+      )
+      const firstEntry = Number(leRes.insertId)
+      await assertIdBlock(conn, 'library_entries', firstEntry, 'quote_id', fresh.map((f) => f.quoteId))
+      fresh.forEach((f, i) => (f.entryId = firstEntry + i))
+
+      // ---- 2. Match against Community in memory (one read for the whole book) -------
+      // A quote published earlier in this book is a candidate for later ones, as before.
+      const candidates = await loadCommunityCandidatesForBook(conn, pgBookId)
+      for (const f of fresh) {
+        f.decision = decideCanonicalMatch({
+          sourceText: f.pq.text,
+          sourceBookId: pgBookId,
+          sourceChapterUid: f.chapterUid,
+          communityCandidates: candidates
+        })
+        f.published =
+          AUTO_PUBLISH_UNMATCHED_IMPORTS &&
+          f.decision.publicationEligibility === 'publication_eligible'
+        if (f.published) {
+          candidates.push({
+            quoteId: f.quoteId,
+            bookId: pgBookId,
+            content: f.pq.text,
+            sourceChapterUid: f.chapterUid,
+            corpusLayer: 'community'
+          })
+        }
+      }
+
+      const groups = new Map<string, number[]>()
+      for (const f of fresh) {
+        const key = `${f.decision!.publicationEligibility}|${f.published ? 'community' : 'personal'}`
+        groups.set(key, [...(groups.get(key) ?? []), f.quoteId])
+      }
+      for (const [key, ids] of groups) {
+        const [eligibility, layer] = key.split('|')
+        await conn.query(
+          `UPDATE quotes SET publication_eligibility = ?, corpus_layer = ? WHERE id IN (?)`,
+          [eligibility, layer, ids]
+        )
+      }
+
+      const relationRows = fresh.flatMap((f) =>
+        f.decision!.relations.map((rel) => [
+          f.quoteId,
+          rel.targetQuoteId,
+          rel.relationStatus,
+          rel.publicationEligibility,
+          JSON.stringify(rel.features),
+          rel.matcherRule,
+          f.decision!.matcherVersion
+        ])
+      )
+      if (relationRows.length) {
+        await conn.query(
+          `INSERT INTO quote_match_relations
+             (source_quote_id, target_quote_id, relation_status,
+              publication_eligibility, score_features, matcher_rule, matcher_version)
+           VALUES ?`,
+          [relationRows]
+        )
+      }
+
+      summary.newQuotes = fresh.length
+      summary.publishedQuotes = fresh.filter((f) => f.published).length
+      summary.quoteIds = fresh.map((f) => f.quoteId)
+    }
+
+    // ---- 3. Notes and import items --------------------------------------------------
+    const entryByPlanIndex = new Map<number, { entryId: number; quoteId: number }>()
+    let freshIdx = 0
+    for (const [index, pq] of plan.quotes.entries()) {
+      if (pq.origin === 'existing') {
+        entryByPlanIndex.set(index, {
+          entryId: pq.existing!.libraryEntryId,
+          quoteId: pq.existing!.quoteId
+        })
+      } else {
+        const f = fresh[freshIdx++]!
+        entryByPlanIndex.set(index, { entryId: f.entryId, quoteId: f.quoteId })
+      }
+    }
+
+    const now = new Date()
+    const itemRows: unknown[][] = []
+    const pushItem = (
+      externalId: string,
+      payload: Record<string, unknown>,
+      status: ImportItemStatus,
+      entryId: number | null,
+      errorMessage: string | null
+    ) => {
+      assertNoCredentialInObject(payload)
+      itemRows.push([importId, externalId, JSON.stringify(payload), status, entryId, errorMessage, now])
+    }
+
+    let firstBookmarkItem = true
+    for (const f of fresh) {
+      if (f.pq.bookmark) {
+        pushItem(
+          f.primaryExternalId,
+          {
+            kind: 'weread_bookmark',
+            planVersion: plan.version,
+            item: f.pq.bookmark.raw,
+            // The chapter list is the same for every highlight; keep it once per book.
+            ...(firstBookmarkItem ? { chapters: bookIn.bookmarkList.chapters } : {}),
+            book: bookIn.bookmarkList.book
+          },
+          'processed',
+          f.entryId,
+          null
+        )
+        firstBookmarkItem = false
+      } else {
+        pushItem(
+          f.primaryExternalId,
+          {
+            kind: 'weread_review',
+            planVersion: plan.version,
+            associatedBookmarkKey: null,
+            quoteTextFrom: 'abstract',
+            item: f.primaryReview!.raw
+          },
+          'processed',
+          f.entryId,
+          null
+        )
+      }
+    }
+
+    const noteRows: unknown[][] = []
+    for (const [index, pq] of plan.quotes.entries()) {
+      const { entryId, quoteId } = entryByPlanIndex.get(index)!
+      const primaryReview = pq.origin === 'review_abstract' ? pq.notes[0]!.review : null
+      for (const note of pq.notes) {
+        const rv = note.review
+        const externalId = `weread:review:${rv.reviewId}`
+        // The reader's thought is a personal note on this entry, never Quote text.
+        const content = rv.content.trim()
+        if (content) {
+          noteRows.push([entryId, content, 'weread_review', externalId, JSON.stringify(rv.raw ?? null)])
+        }
+        if (rv === primaryReview) continue
+        pushItem(
+          externalId,
+          {
+            kind: 'weread_review',
+            planVersion: plan.version,
+            associatedBookmarkKey: pq.bookmark
+              ? associationKey(
+                  pq.bookmark.bookId || bookIn.wereadBookId,
+                  pq.bookmark.chapterUid,
+                  pq.bookmark.range
+                )
+              : `quote:${quoteId}`,
+            linkedBy: note.linkedBy,
+            associatedQuoteId: quoteId,
+            item: rv.raw
+          },
+          'processed',
+          entryId,
+          null
+        )
+      }
+    }
+
+    for (const skip of plan.skipped) {
+      if (skip.kind === 'duplicate_bookmark') {
+        pushItem(
+          `weread:bookmark:${skip.bookmark.bookmarkId}`,
+          {
+            kind: 'weread_bookmark',
+            planVersion: plan.version,
+            duplicateOfQuoteText: plan.quotes[skip.sameAsIndex]?.text ?? null,
+            item: skip.bookmark.raw
+          },
+          'duplicate',
+          entryByPlanIndex.get(skip.sameAsIndex)?.entryId ?? null,
+          null
+        )
+        summary.duplicates++
+      } else {
+        pushItem(
+          `weread:review:${skip.review.reviewId}`,
+          { kind: 'weread_review', planVersion: plan.version, item: skip.review.raw },
+          'partial',
+          null,
+          skip.reason
+        )
+        summary.skippedThoughts++
+      }
+    }
+
+    if (noteRows.length) {
+      await conn.query(
+        `INSERT INTO personal_annotations
+           (library_entry_id, content, source, external_id, raw_payload)
+         VALUES ?
+         ON DUPLICATE KEY UPDATE content = VALUES(content), raw_payload = VALUES(raw_payload)`,
+        [noteRows]
+      )
+      summary.newNotes = noteRows.length
+    }
+    if (itemRows.length) {
+      await conn.query(
+        `INSERT INTO import_items
+           (import_id, external_id, raw_payload, status, library_entry_id, error_message, processed_at)
+         VALUES ?`,
+        [itemRows]
+      )
+    }
+
+    await conn.commit()
+    return summary
+  } catch (err) {
+    await conn.rollback()
+    throw err
+  } finally {
+    conn.release()
+  }
+}
+
+/** Close the Import and compute its counters from the items written by all book requests. */
+export async function finishWereadImport(pool: Pool, importId: number): Promise<ImportSummary> {
+  const conn = await pool.getConnection()
+  try {
+    await loadProcessingImport(conn, importId)
+    const [rows] = await conn.query<RowDataPacket[]>(
+      `SELECT status FROM import_items WHERE import_id = ?`,
+      [importId]
+    )
+    const statuses = rows.map((r) => String(r.status) as ImportItemStatus)
+    const status = deriveImportStatusFromItems(statuses)
+    const counters = summarizeItemCounts(statuses)
     await conn.query(
       `UPDATE imports SET status = ?, completed_at = CURRENT_TIMESTAMP,
          total_items = ?, processed_items = ?, successful_items = ?, failed_items = ?
@@ -502,18 +626,27 @@ export async function persistWereadImport(
         importId
       ]
     )
+    return { importId, status, counters }
+  } finally {
+    conn.release()
+  }
+}
 
-    await conn.commit()
-    return {
-      importId,
-      userId,
-      status,
-      counters,
-      books: bookSummaries
-    }
-  } catch (err) {
-    await conn.rollback()
-    throw err
+/** WeRead bookIds that already have quotes in the user's library. */
+export async function loadImportedWereadBookIds(pool: Pool): Promise<Map<string, number>> {
+  const conn = await pool.getConnection()
+  try {
+    const userId = await resolveDanielUserId(conn)
+    const [rows] = await conn.query<RowDataPacket[]>(
+      `SELECT b.source_book_id, COUNT(le.id) AS quotes
+         FROM books b
+         JOIN quotes q ON q.book_id = b.id
+         JOIN library_entries le ON le.quote_id = q.id AND le.user_id = ?
+        WHERE b.source = ?
+        GROUP BY b.source_book_id`,
+      [userId, WEREAD_SOURCE]
+    )
+    return new Map(rows.map((r) => [String(r.source_book_id), Number(r.quotes)]))
   } finally {
     conn.release()
   }
